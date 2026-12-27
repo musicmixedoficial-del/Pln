@@ -72,8 +72,9 @@ static void text(const char* s, float x, float y) {
     native("END_TEXT_COMMAND_DISPLAY_TEXT", F(x), F(y), A(0));
 }
 
-// Misi: borgol 3 tersangka. Bidik orang dari dekat selama 2 detik.
-static int g_count = 0, g_aimMs = 0, g_target = 0, g_done[3];
+// Todong pistol ke siapa saja, lalu tekan tombol HP untuk memborgol.
+static int g_count = 0, g_target = 0, g_done[32];
+static int g_holdMs = 0;              // sisa waktu target masih diingat
 static int g_arrest = 0, g_arrestMs = 0;   // tersangka yang sedang diborgol
 
 static void play(int ped, const char* dict, const char* anim, int ms, int flag) {
@@ -88,44 +89,65 @@ static void finishArrest(bool success) {
     if (success) {
         native("SET_ENABLE_HANDCUFFS", A(g_arrest), A(1));
         play(g_arrest, "mp_arresting", "idle", -1, 49);
-        g_done[g_count++] = g_arrest;
+        g_done[g_count++ % 32] = g_arrest;
     }
     g_arrest = g_arrestMs = 0;
 }
 
-static void resetMission() { finishArrest(false); g_count = g_aimMs = g_target = 0; memset(g_done, 0, sizeof(g_done)); }
+static void resetMission() { finishArrest(false); g_count = g_holdMs = g_target = 0; memset(g_done, 0, sizeof(g_done)); }
 
 static void mission(int dt) {
-    if (g_count >= 3) { text("MISI SELESAI! 3 tersangka diborgol", 0.35f, 0.12f); return; }
-
-    char info[] = "MISI: borgol tersangka 0/3";
-    info[sizeof(info) - 4] = (char)('0' + g_count);
-    text(info, 0.38f, 0.12f);
+    char info[] = "TERTANGKAP: 000";
+    int n = g_count > 999 ? 999 : g_count, L = sizeof(info) - 1;
+    info[L - 3] = (char)('0' + n / 100);
+    info[L - 2] = (char)('0' + n / 10 % 10);
+    info[L - 1] = (char)('0' + n % 10);
+    text(info, 0.42f, 0.12f);
+    if (g_count >= 3) text("MISI 3 TERSANGKA SELESAI!", 0.38f, 0.16f);
 
     native("REQUEST_ANIM_DICT", S("mp_arresting"));
     native("REQUEST_ANIM_DICT", S("mp_arrest_paired"));
     if (g_arrest) {
+        native("DISABLE_CONTROL_ACTION", A(0), A(27), A(1));
         g_arrestMs += dt;
         text("NPC: \"LO AWAS!\"", 0.40f, 0.82f);
         if (g_arrestMs >= 3800) finishArrest(true);
         return;
     }
+
     int me = native("PLAYER_PED_ID");
+    bool armed = native("IS_PED_ARMED", A(me), A(4));   // 4 = senjata api
     int ped = 0;
-    bool ok = native("GET_ENTITY_PLAYER_IS_FREE_AIMING_AT", A(native("PLAYER_ID")), S((const char*)&ped))
+    if (armed && native("GET_ENTITY_PLAYER_IS_FREE_AIMING_AT", A(native("PLAYER_ID")), S((const char*)&ped))
         && ped && ped != me
         && native("IS_ENTITY_A_PED", A(ped))
         && !native("IS_PED_DEAD_OR_DYING", A(ped), A(1))
-        && !native("IS_PED_IN_ANY_VEHICLE", A(ped), A(0))
-        && native("IS_ENTITY_AT_ENTITY", A(ped), A(me), F(4.0f), F(4.0f), F(3.0f), A(0), A(1), A(0))
-        && native("HAS_ANIM_DICT_LOADED", S("mp_arresting"))
-        && native("HAS_ANIM_DICT_LOADED", S("mp_arrest_paired"));
-    for (int i = 0; i < g_count; i++) if (g_done[i] == ped) ok = false;
+        && !native("IS_PED_IN_ANY_VEHICLE", A(ped), A(0))) {
+        bool done = false;
+        for (int i = 0; i < (g_count < 32 ? g_count : 32); i++) done = done || g_done[i] == ped;
+        if (!done) {
+            if (ped != g_target) {
+                native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(ped), A(1));
+                native("TASK_HANDS_UP", A(ped), A(6000), A(me), A(-1), A(0));
+            }
+            g_target = ped;
+            g_holdMs = 3000;
+        }
+    }
+    if (g_holdMs > 0) g_holdMs -= dt;
+    if (!armed || g_holdMs <= 0 || !native("DOES_ENTITY_EXIST", A(g_target))) g_target = 0;
+    ped = g_target;
+    if (!ped) return;
 
-    if (!ok || ped != g_target) { g_target = ok ? ped : 0; g_aimMs = 0; return; }
-
-    g_aimMs += dt;
-    if (g_aimMs < 2000) return;
+    native("DISABLE_CONTROL_ACTION", A(0), A(27), A(1));   // 27 = tombol HP
+    if (!native("IS_ENTITY_AT_ENTITY", A(ped), A(me), F(3.0f), F(3.0f), F(3.0f), A(0), A(1), A(0))) {
+        text("DEKATI TARGET", 0.43f, 0.77f);
+        return;
+    }
+    text("TEKAN HP = BORGOL", 0.41f, 0.77f);
+    if (!native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(27))
+        || !native("HAS_ANIM_DICT_LOADED", S("mp_arresting"))
+        || !native("HAS_ANIM_DICT_LOADED", S("mp_arrest_paired"))) return;
 
     native("CLEAR_PED_TASKS_IMMEDIATELY", A(ped));
     native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(ped), A(1));
@@ -136,7 +158,7 @@ static void mission(int dt) {
     g_arrest = ped;
     g_arrestMs = 0;
     playSound();
-    g_target = g_aimMs = 0;
+    g_target = g_holdMs = 0;
 }
 
 EXPORT bool luvhub_plugin_init() {
