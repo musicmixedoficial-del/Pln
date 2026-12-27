@@ -1,0 +1,11 @@
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++ -shared -fPIC -O2 -static-libstdc++ LSPatrol_v6.cpp -o LSPatrol_v6.so -ldl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LSPatrol_v6
+          path: LSPatrol_v6.so
