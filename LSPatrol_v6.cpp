@@ -161,11 +161,90 @@ static void mission(int dt) {
     g_target = g_holdMs = 0;
 }
 
+// --- Ganti karakter jadi polisi saat Police Mode ON ---
+static int g_origModel = 0;          // 0 = karakter belum diganti
+
+static bool setModel(int model) {
+    native("REQUEST_MODEL", A(model));
+    if (!native("HAS_MODEL_LOADED", A(model))) return false;   // coba lagi frame berikutnya
+    native("SET_PLAYER_MODEL", A(native("PLAYER_ID")), A(model));
+    int me = native("PLAYER_PED_ID");
+    native("SET_PED_DEFAULT_COMPONENT_VARIATION", A(me));
+    native("GIVE_WEAPON_TO_PED", A(me), A(native("GET_HASH_KEY", S("WEAPON_PISTOL"))), A(100), A(0), A(1));
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(model));
+    return true;
+}
+
+static void uniform() {
+    if (g_police && !g_origModel) {
+        int old = native("GET_ENTITY_MODEL", A(native("PLAYER_PED_ID")));
+        if (setModel(native("GET_HASH_KEY", S("s_m_y_cop_01")))) g_origModel = old;
+    } else if (!g_police && g_origModel) {
+        if (setModel(g_origModel)) g_origModel = 0;
+    }
+}
+
+// --- Bidik 3 kali dalam 4 detik = panggil mobil polisi ---
+static int g_aimCount = 0, g_aimWindow = 0, g_cooldown = 0;
+static bool g_wasAiming = false, g_wantCar = false;
+
+// Hasil vector: x, y, z masing-masing di slot 8 byte
+static bool coords(float side, float front, float v[3]) {
+    const uint64_t in[] = { A(native("PLAYER_PED_ID")), F(side), F(front), F(0.0f) };
+    uint64_t out[8] = {0};
+    if (!g_call("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", in, 4, out)) return false;
+    for (int i = 0; i < 3; i++) memcpy(&v[i], &out[i], 4);
+    return true;
+}
+
+static bool spawnCar() {
+    int car = native("GET_HASH_KEY", S("police")), cop = native("GET_HASH_KEY", S("s_m_y_cop_01"));
+    native("REQUEST_MODEL", A(car));
+    native("REQUEST_MODEL", A(cop));
+    if (!native("HAS_MODEL_LOADED", A(car)) || !native("HAS_MODEL_LOADED", A(cop))) return false;
+
+    float from[3], to[3];
+    if (!coords(0.0f, -30.0f, from) || !coords(3.0f, 0.0f, to)) return true;
+    float heading = 0.0f;
+    int h = native("GET_ENTITY_HEADING", A(native("PLAYER_PED_ID")));
+    memcpy(&heading, &h, 4);
+
+    int veh = native("CREATE_VEHICLE", A(car), F(from[0]), F(from[1]), F(from[2]), F(heading), A(0), A(0));
+    if (!veh) return true;
+    native("SET_VEHICLE_ON_GROUND_PROPERLY", A(veh));
+    native("SET_VEHICLE_SIREN", A(veh), A(1));
+    int driver = native("CREATE_PED_INSIDE_VEHICLE", A(veh), A(6), A(cop), A(-1), A(0), A(0));
+    if (driver)
+        native("TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE", A(driver), A(veh),
+               F(to[0]), F(to[1]), F(to[2]), F(15.0f), A(786603), F(4.0f));
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(car));
+    return true;
+}
+
+static void backup(int dt) {
+    bool aiming = native("IS_PED_ARMED", A(native("PLAYER_PED_ID")), A(4))
+               && native("IS_PLAYER_FREE_AIMING", A(native("PLAYER_ID")));
+    if (g_cooldown > 0) g_cooldown -= dt;
+    if (g_aimWindow > 0) g_aimWindow -= dt; else g_aimCount = 0;
+
+    if (aiming && !g_wasAiming && g_cooldown <= 0) {
+        if (g_aimCount == 0) g_aimWindow = 4000;
+        if (++g_aimCount >= 3) { g_wantCar = true; g_aimCount = 0; g_cooldown = 30000; }
+    }
+    g_wasAiming = aiming;
+
+    if (g_wantCar && spawnCar()) g_wantCar = false;
+    if (g_cooldown > 26000) text("MOBIL POLISI DIPANGGIL", 0.40f, 0.20f);
+}
+
 EXPORT bool luvhub_plugin_init() {
     void* lib = dlopen("libshv_ext.so", RTLD_NOW);
     if (!lib) return false;
     g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
     g_police = g_sprintFired = false;
+    g_origModel = 0;
+    g_aimCount = g_aimWindow = g_cooldown = 0;
+    g_wasAiming = g_wantCar = false;
     g_last = g_sprintMs = g_jumpMs = g_flashMs = 0;
     resetMission();
     return g_call != nullptr;
@@ -200,8 +279,10 @@ EXPORT void luvhub_plugin_tick() {
                    A(255), A(192), A(0), A(255));
     }
 
-    if (g_police) mission(dt);
-    else finishArrest(false);
+    if (!g_police) finishArrest(false);
+    uniform();
+    if (g_police) { mission(dt); backup(dt); }
+    else { g_wantCar = g_wasAiming = false; g_aimCount = 0; }
 
     text("LSPatrol MOD ACTIVE - Dibuat oleh: Agus", 0.68f, 0.02f);
     text(g_police ? "POLICE MODE: ON" : "POLICE MODE: OFF", 0.80f, 0.05f);
