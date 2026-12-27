@@ -198,25 +198,18 @@ static bool coords(float side, float front, float v[3]) {
 }
 
 static bool spawnCar() {
-    int car = native("GET_HASH_KEY", S("police")), cop = native("GET_HASH_KEY", S("s_m_y_cop_01"));
+    int car = native("GET_HASH_KEY", S("police"));
     native("REQUEST_MODEL", A(car));
-    native("REQUEST_MODEL", A(cop));
-    if (!native("HAS_MODEL_LOADED", A(car)) || !native("HAS_MODEL_LOADED", A(cop))) return false;
+    if (!native("HAS_MODEL_LOADED", A(car))) return false;
 
-    float from[3], to[3];
-    if (!coords(0.0f, -30.0f, from) || !coords(3.0f, 0.0f, to)) return true;
+    float at[3];
+    if (!coords(3.0f, 3.0f, at)) return true;
     float heading = 0.0f;
     int h = native("GET_ENTITY_HEADING", A(native("PLAYER_PED_ID")));
     memcpy(&heading, &h, 4);
 
-    int veh = native("CREATE_VEHICLE", A(car), F(from[0]), F(from[1]), F(from[2]), F(heading), A(0), A(0));
-    if (!veh) return true;
-    native("SET_VEHICLE_ON_GROUND_PROPERLY", A(veh));
-    native("SET_VEHICLE_SIREN", A(veh), A(1));
-    int driver = native("CREATE_PED_INSIDE_VEHICLE", A(veh), A(6), A(cop), A(-1), A(0), A(0));
-    if (driver)
-        native("TASK_VEHICLE_DRIVE_TO_COORD_LONGRANGE", A(driver), A(veh),
-               F(to[0]), F(to[1]), F(to[2]), F(15.0f), A(786603), F(4.0f));
+    int veh = native("CREATE_VEHICLE", A(car), F(at[0]), F(at[1]), F(at[2]), F(heading), A(0), A(0));
+    if (veh) native("SET_VEHICLE_ON_GROUND_PROPERLY", A(veh));
     native("SET_MODEL_AS_NO_LONGER_NEEDED", A(car));
     return true;
 }
@@ -234,7 +227,125 @@ static void backup(int dt) {
     g_wasAiming = aiming;
 
     if (g_wantCar && spawnCar()) g_wantCar = false;
-    if (g_cooldown > 26000) text("MOBIL POLISI DIPANGGIL", 0.40f, 0.20f);
+    if (g_cooldown > 26000) text("MOBIL POLISI SIAP, SILAKAN NAIK", 0.40f, 0.20f);
+}
+
+// --- Kejahatan acak: jambret dan perampok toko ---
+static int g_crim = 0, g_blip = 0, g_crimeTimer = 15000, g_crimeType = 1;
+static bool g_robbery = false;       // menunggu pemain sampai di toko
+static const float SHOP_X = 25.7f, SHOP_Y = -1346.0f, SHOP_Z = 29.5f;
+
+static void endCrime() {
+    if (g_blip) native("REMOVE_BLIP", S((const char*)&g_blip));
+    if (g_crim) native("SET_PED_AS_NO_LONGER_NEEDED", S((const char*)&g_crim));
+    g_crim = g_blip = 0;
+    g_robbery = false;
+    g_crimeTimer = 45000;
+}
+
+static int spawnCriminal(const char* model, float x, float y, float z) {
+    int hash = native("GET_HASH_KEY", S(model));
+    native("REQUEST_MODEL", A(hash));
+    if (!native("HAS_MODEL_LOADED", A(hash))) return 0;
+    int ped = native("CREATE_PED", A(4), A(hash), F(x), F(y), F(z), F(0.0f), A(0), A(0));
+    if (ped) {
+        native("SET_ENTITY_AS_MISSION_ENTITY", A(ped), A(1), A(1));
+        g_blip = native("ADD_BLIP_FOR_ENTITY", A(ped));
+    }
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(hash));
+    return ped;
+}
+
+static void crime(int dt) {
+    int me = native("PLAYER_PED_ID");
+
+    if (g_crim) {
+        for (int i = 0; i < (g_count < 32 ? g_count : 32); i++)
+            if (g_done[i] == g_crim) { endCrime(); return; }
+        if (!native("DOES_ENTITY_EXIST", A(g_crim)) || native("IS_PED_DEAD_OR_DYING", A(g_crim), A(1))
+            || !native("IS_ENTITY_AT_ENTITY", A(g_crim), A(me), F(200.0f), F(200.0f), F(50.0f), A(0), A(1), A(0))) {
+            endCrime();
+            return;
+        }
+        text(g_crimeType ? "KEJAR PERAMPOK TOKO!" : "KEJAR JAMBRET!", 0.40f, 0.24f);
+        return;
+    }
+
+    if (g_robbery) {
+        text("ADA PERAMPOKAN TOKO! Cek waypoint di peta", 0.33f, 0.24f);
+        if (native("IS_ENTITY_AT_COORD", A(me), F(SHOP_X), F(SHOP_Y), F(SHOP_Z),
+                   F(40.0f), F(40.0f), F(20.0f), A(0), A(1), A(0))) {
+            g_crim = spawnCriminal("g_m_y_mexgoon_01", SHOP_X, SHOP_Y, SHOP_Z);
+            if (g_crim) {
+                native("GIVE_WEAPON_TO_PED", A(g_crim), A(native("GET_HASH_KEY", S("WEAPON_KNIFE"))), A(1), A(0), A(1));
+                native("TASK_SMART_FLEE_PED", A(g_crim), A(me), F(150.0f), A(-1), A(0), A(0));
+                g_robbery = false;
+            }
+        }
+        return;
+    }
+
+    if (g_crimeTimer > 0) { g_crimeTimer -= dt; return; }
+
+    if (g_crimeType == 0) {          // giliran berikutnya: perampokan
+        g_crimeType = 1;
+        g_robbery = true;
+        native("SET_NEW_WAYPOINT", F(SHOP_X), F(SHOP_Y));
+    } else {                         // jambret muncul di depan pemain
+        float at[3];
+        if (!coords(0.0f, 15.0f, at)) return;
+        g_crim = spawnCriminal("a_m_y_downtown_01", at[0], at[1], at[2]);
+        if (g_crim) {
+            g_crimeType = 0;
+            native("TASK_SMART_FLEE_PED", A(g_crim), A(me), F(150.0f), A(-1), A(0), A(0));
+        }
+    }
+}
+
+// --- Tekan tombol ganti karakter 3 kali = panggil 4 teman polisi ---
+static int g_friend[4], g_presses = 0, g_pressWindow = 0;
+static bool g_wantFriends = false;
+
+static void dismissFriends() {
+    for (int i = 0; i < 4; i++) {
+        if (!g_friend[i]) continue;
+        native("REMOVE_PED_FROM_GROUP", A(g_friend[i]));
+        native("SET_PED_AS_NO_LONGER_NEEDED", S((const char*)&g_friend[i]));
+        g_friend[i] = 0;
+    }
+}
+
+static bool spawnFriends() {
+    int cop = native("GET_HASH_KEY", S("s_m_y_cop_01"));
+    native("REQUEST_MODEL", A(cop));
+    if (!native("HAS_MODEL_LOADED", A(cop))) return false;
+
+    dismissFriends();
+    int group = native("GET_PLAYER_GROUP", A(native("PLAYER_ID")));
+    int gun = native("GET_HASH_KEY", S("WEAPON_PISTOL"));
+    for (int i = 0; i < 4; i++) {
+        float at[3];
+        if (!coords(-3.0f + 2.0f * i, -2.5f, at)) break;
+        int ped = native("CREATE_PED", A(6), A(cop), F(at[0]), F(at[1]), F(at[2]), F(0.0f), A(0), A(0));
+        if (!ped) continue;
+        native("SET_ENTITY_AS_MISSION_ENTITY", A(ped), A(1), A(1));
+        native("SET_PED_AS_GROUP_MEMBER", A(ped), A(group));
+        native("GIVE_WEAPON_TO_PED", A(ped), A(gun), A(200), A(0), A(0));
+        g_friend[i] = ped;
+    }
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(cop));
+    return true;
+}
+
+static void friends(int dt) {
+    native("DISABLE_CONTROL_ACTION", A(0), A(19), A(1));   // 19 = ganti karakter
+    if (g_pressWindow > 0) g_pressWindow -= dt; else g_presses = 0;
+
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(19))) {
+        if (g_presses == 0) g_pressWindow = 3000;
+        if (++g_presses >= 3) { g_wantFriends = true; g_presses = 0; }
+    }
+    if (g_wantFriends && spawnFriends()) g_wantFriends = false;
 }
 
 EXPORT bool luvhub_plugin_init() {
@@ -245,6 +356,13 @@ EXPORT bool luvhub_plugin_init() {
     g_origModel = 0;
     g_aimCount = g_aimWindow = g_cooldown = 0;
     g_wasAiming = g_wantCar = false;
+    g_crim = g_blip = 0;
+    g_crimeType = 1;
+    g_crimeTimer = 15000;
+    g_robbery = false;
+    memset(g_friend, 0, sizeof(g_friend));
+    g_presses = g_pressWindow = 0;
+    g_wantFriends = false;
     g_last = g_sprintMs = g_jumpMs = g_flashMs = 0;
     resetMission();
     return g_call != nullptr;
@@ -281,10 +399,16 @@ EXPORT void luvhub_plugin_tick() {
 
     if (!g_police) finishArrest(false);
     uniform();
-    if (g_police) { mission(dt); backup(dt); }
-    else { g_wantCar = g_wasAiming = false; g_aimCount = 0; }
+    if (g_police) { mission(dt); backup(dt); crime(dt); friends(dt); }
+    else {
+        g_wantCar = g_wasAiming = false; g_aimCount = 0;
+        if (g_crim || g_robbery) endCrime();
+        g_crimeTimer = 15000;
+        g_wantFriends = false; g_presses = 0;
+        dismissFriends();
+    }
 
-    text("LSPatrol MOD ACTIVE - Dibuat oleh: Agus", 0.68f, 0.02f);
+    text("LSPatrol MOD ACTIVE - Dibuat oleh: agus", 0.68f, 0.02f);
     text(g_police ? "POLICE MODE: ON" : "POLICE MODE: OFF", 0.80f, 0.05f);
 }
 
