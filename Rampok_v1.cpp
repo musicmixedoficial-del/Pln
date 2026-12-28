@@ -84,7 +84,7 @@ static void status(int me) {
     int n = 0;
     for (int i = 0; i < 6; i++) n += g_blip[i] != 0;
     char buf[64];
-    snprintf(buf, sizeof(buf), "RAMPOK V2 - BANK: %d/6 - IKON: %d", n,
+    snprintf(buf, sizeof(buf), "RAMPOK V4 - BANK: %d/6 - IKON: %d", n,
              g_blip[0] ? native("GET_BLIP_SPRITE", A(g_blip[0])) : -1);
     if (g_labelMs > 0) small(buf, 0.75f, 0.905f);
     if (g_marked) return;
@@ -103,6 +103,42 @@ static void status(int me) {
     }
     native("SET_NEW_WAYPOINT", F(kBank[best].x), F(kBank[best].y));
     g_marked = true;
+}
+
+// Teller buatan mod: muncul di loket saat pemain dekat bank
+struct Spot { float x, y, z, h; };
+static const Spot kTeller[6] = {
+    {149.5f, -1042.1f, 29.4f, 340.0f},
+    {313.8f, -280.5f, 54.2f, 340.0f},
+    {-351.2f, -51.3f, 49.0f, 340.0f},
+    {-1212.0f, -332.0f, 37.8f, 27.0f},
+    {-2961.1f, 483.0f, 15.7f, 85.0f},
+    {1175.0f, 2708.2f, 38.1f, 180.0f},
+};
+static int g_npc = 0, g_npcBank = -1;
+
+static void removeNpc() {
+    if (g_npc && (native("DOES_ENTITY_EXIST", A(g_npc)) & 0xFF))
+        native("DELETE_PED", S((const char*)&g_npc));
+    g_npc = 0;
+    g_npcBank = -1;
+}
+
+static void keepTeller(int me) {
+    int bank = -1;
+    for (int i = 0; i < 6; i++) if (nearBank(me, i, 40.0f) & 1) bank = i;
+    if (bank < 0) { removeNpc(); return; }
+    if (bank == g_npcBank && (native("DOES_ENTITY_EXIST", A(g_npc)) & 0xFF)) return;
+    removeNpc();
+    int model = native("GET_HASH_KEY", S("u_m_m_bankman"));
+    native("REQUEST_MODEL", A(model));
+    if (!(native("HAS_MODEL_LOADED", A(model)) & 0xFF)) return;   // coba lagi tick berikutnya
+    const Spot& t = kTeller[bank];
+    g_npc = native("CREATE_PED", A(4), A(model), F(t.x), F(t.y), F(t.z - 1.0f), F(t.h), A(0), A(1));
+    if (!g_npc) return;
+    g_npcBank = bank;
+    native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(g_npc), A(1));
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(model));
 }
 
 static void releaseTeller() {
@@ -133,10 +169,13 @@ static void money(const char* format, int v, float x, float y) {
     text(buf, x, y);
 }
 
+static const char* kGrabDict = "anim@heists@ornate_bank@grab_cash";
+
 static void rob(int dt) {
     int me = native("PLAYER_PED_ID");
     int player = native("PLAYER_ID");
     makeBlips();
+    keepTeller(me);
     status(me);
     if (g_labelMs > 0) g_labelMs -= dt;
 
@@ -194,12 +233,18 @@ static void rob(int dt) {
 
     money("ISI TAS: $%d", g_loot, 0.43f, 0.12f);
 
+    if (native("DOES_ANIM_DICT_EXIST", S(kGrabDict)) & 0xFF) native("REQUEST_ANIM_DICT", S(kGrabDict));
+
     if (g_stage == GRAB_WAIT) {
         native("DISABLE_CONTROL_ACTION", A(0), A(36), A(1));
         text("TEKAN STEALTH = AMBIL DUIT", 0.38f, 0.77f);
         if (!native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(36))) return;
         native("SET_CURRENT_PED_WEAPON", A(me), A(native("GET_HASH_KEY", S("WEAPON_UNARMED"))), A(1));
-        native("TASK_START_SCENARIO_IN_PLACE", A(me), S("PROP_HUMAN_BUM_BIN"), A(0), A(1));
+        // pakai animasi heist kalau ada, kalau tidak jongkok biasa
+        if (native("HAS_ANIM_DICT_LOADED", S(kGrabDict)) & 0xFF)
+            native("TASK_PLAY_ANIM", A(me), S(kGrabDict), S("grab"), F(8.0f), F(-8.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
+        else
+            native("TASK_START_SCENARIO_IN_PLACE", A(me), S("PROP_HUMAN_BUM_BIN"), A(0), A(1));
         g_stage = GRABBING;
         g_ms = 0;
         return;
@@ -209,6 +254,7 @@ static void rob(int dt) {
     money("NGAMBIL DUIT... %d%%", g_ms >= 5000 ? 100 : g_ms / 50, 0.42f, 0.77f);
     if (g_ms < 5000) return;
     native("CLEAR_PED_TASKS", A(me));
+    native("PLAY_SOUND_FRONTEND", A(-1), S("PICK_UP"), S("HUD_FRONTEND_DEFAULT_SOUNDSET"), A(1));
     g_loot += 2000 + native("GET_GAME_TIMER") % 3000;
     wantedStars(player);
     if (++g_bags < 3) { g_stage = GRAB_WAIT; return; }
@@ -225,6 +271,8 @@ EXPORT bool luvhub_plugin_init() {
     memset(g_blip, 0, sizeof(g_blip));
     g_stage = IDLE;
     g_marked = false;
+    g_npc = 0;
+    g_npcBank = -1;
     g_labelMs = 10000;
     g_bank = g_lastBank = -1;
     g_teller = g_ms = g_loot = g_total = g_bags = g_last = 0;
@@ -242,6 +290,7 @@ EXPORT void luvhub_plugin_tick() {
 
 EXPORT void luvhub_plugin_unload() {
     reset();
+    removeNpc();
     for (int i = 0; i < 6; i++)
         if (g_blip[i]) native("REMOVE_BLIP", S((const char*)&g_blip[i]));
     memset(g_blip, 0, sizeof(g_blip));
