@@ -84,7 +84,7 @@ static void status(int me) {
     int n = 0;
     for (int i = 0; i < 6; i++) n += g_blip[i] != 0;
     char buf[64];
-    snprintf(buf, sizeof(buf), "RAMPOK V4 - BANK: %d/6 - IKON: %d", n,
+    snprintf(buf, sizeof(buf), "RAMPOK V5 - BANK: %d/6 - IKON: %d", n,
              g_blip[0] ? native("GET_BLIP_SPRITE", A(g_blip[0])) : -1);
     if (g_labelMs > 0) small(buf, 0.75f, 0.905f);
     if (g_marked) return;
@@ -116,6 +116,7 @@ static const Spot kTeller[6] = {
     {1175.0f, 2708.2f, 38.1f, 180.0f},
 };
 static int g_npc = 0, g_npcBank = -1;
+static int g_atmMs = 0, g_atm = 0, g_atmDone = 0, g_atmCool = 0;
 
 static void removeNpc() {
     if (g_npc && (native("DOES_ENTITY_EXIST", A(g_npc)) & 0xFF))
@@ -153,6 +154,7 @@ static void reset() {
     releaseTeller();
     if (g_stage == GRABBING) native("CLEAR_PED_TASKS", A(native("PLAYER_PED_ID")));
     g_stage = IDLE;
+    g_atmMs = 0;
     g_ms = g_loot = g_bags = 0;
     g_bank = -1;
 }
@@ -170,6 +172,83 @@ static void money(const char* format, int v, float x, float y) {
 }
 
 static const char* kGrabDict = "anim@heists@ornate_bank@grab_cash";
+
+// ---- Brankas ----
+static const Spot kVault[6] = {
+    {147.3f, -1046.2f, 29.4f, 0}, {311.6f, -284.6f, 54.2f, 0}, {-353.4f, -55.5f, 49.0f, 0},
+    {-1207.8f, -337.0f, 37.8f, 0}, {-2954.0f, 484.0f, 15.7f, 0}, {1173.3f, 2715.0f, 38.1f, 0},
+};
+static int g_open = -1;   // bank yang pintu brankasnya sedang dibuka
+
+static int closestObject(float x, float y, float z, float r, const char* model) {
+    return native("GET_CLOSEST_OBJECT_OF_TYPE", F(x), F(y), F(z), F(r),
+                  A(native("GET_HASH_KEY", S(model))), A(0), A(0), A(0));
+}
+
+static void vaultDoor(int bank, bool open) {
+    static const char* kDoor[3] = {"v_ilev_gb_vauldr", "hei_prop_heist_sec_door", "v_ilev_gb_vaubar"};
+    for (int i = 0; i < 3; i++) {
+        int o = closestObject(kVault[bank].x, kVault[bank].y, kVault[bank].z, 6.0f, kDoor[i]);
+        if (!o) continue;
+        native("SET_ENTITY_VISIBLE", A(o), A(open ? 0 : 1), A(0));
+        native("SET_ENTITY_COLLISION", A(o), A(open ? 0 : 1), A(1));
+    }
+}
+
+static void drawSpot(const Spot& t) {
+    native("DRAW_MARKER", A(1), F(t.x), F(t.y), F(t.z - 1.0f), F(0), F(0), F(0), F(0), F(0), F(0),
+           F(0.9f), F(0.9f), F(0.5f), A(0), A(200), A(0), A(150), A(0), A(0), A(2), A(0), A(0), A(0), A(0));
+}
+
+// ---- Bobol ATM ----
+
+static int findAtm(int me) {
+    const uint64_t in[] = { A(me), F(0.0f), F(0.0f), F(0.0f) };
+    uint64_t out[8] = {0};
+    if (!g_call("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", in, 4, out)) return 0;
+    float x, y, z;
+    memcpy(&x, &out[0], 4);
+    memcpy(&y, &out[1], 4);
+    memcpy(&z, &out[2], 4);
+    static const char* kAtm[4] = {"prop_atm_01", "prop_atm_02", "prop_atm_03", "prop_fleeca_atm"};
+    for (int i = 0; i < 4; i++) {
+        int o = closestObject(x, y, z, 1.5f, kAtm[i]);
+        if (o) return o;
+    }
+    return 0;
+}
+
+// true = pemain sedang di ATM, logika bank dilewati
+static bool robAtm(int me, int player, int dt) {
+    if (g_atmCool > 0) g_atmCool -= dt;
+    int atm = (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xFF) ? 0 : findAtm(me);
+    if (g_atmMs > 0 && atm != g_atm) { native("CLEAR_PED_TASKS", A(me)); g_atmMs = 0; }
+    if (!atm) return false;
+    if (atm == g_atmDone && g_atmCool > 0) { text("ATM INI SUDAH KOSONG", 0.40f, 0.77f); return true; }
+    if (g_atmMs == 0) {
+        native("DISABLE_CONTROL_ACTION", A(0), A(36), A(1));
+        text("TEKAN STEALTH = BOBOL ATM", 0.38f, 0.77f);
+        if (!(native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(36)) & 0xFF)) return true;
+        native("SET_CURRENT_PED_WEAPON", A(me), A(native("GET_HASH_KEY", S("WEAPON_UNARMED"))), A(1));
+        native("TASK_START_SCENARIO_IN_PLACE", A(me), S("PROP_HUMAN_ATM"), A(0), A(1));
+        wantedStars(player);
+        g_atm = atm;
+        g_atmMs = 1;
+        return true;
+    }
+    g_atmMs += dt;
+    money("BOBOL ATM... %d%%", g_atmMs >= 8000 ? 100 : g_atmMs / 80, 0.42f, 0.77f);
+    if (g_atmMs < 8000) return true;
+    native("CLEAR_PED_TASKS", A(me));
+    native("PLAY_SOUND_FRONTEND", A(-1), S("PICK_UP"), S("HUD_FRONTEND_DEFAULT_SOUNDSET"), A(1));
+    g_loot = 500 + native("GET_GAME_TIMER") % 1000;
+    g_atmDone = atm;
+    g_atmCool = 180000;   // 3 menit
+    g_atmMs = 0;
+    g_stage = ESCAPE;
+    g_ms = 0;
+    return true;
+}
 
 static void rob(int dt) {
     int me = native("PLAYER_PED_ID");
@@ -191,6 +270,11 @@ static void rob(int dt) {
         }
         return;
     }
+
+    // tutup lagi brankas setelah pemain jauh
+    if (g_open >= 0 && g_stage == IDLE && !(nearBank(me, g_open, 40.0f) & 1)) { vaultDoor(g_open, false); g_open = -1; }
+
+    if (g_stage == IDLE && robAtm(me, player, dt)) return;
 
     if (g_stage == IDLE) {
         int bank = -1;
@@ -236,6 +320,14 @@ static void rob(int dt) {
     if (native("DOES_ANIM_DICT_EXIST", S(kGrabDict)) & 0xFF) native("REQUEST_ANIM_DICT", S(kGrabDict));
 
     if (g_stage == GRAB_WAIT) {
+        vaultDoor(g_bank, true);
+        g_open = g_bank;
+        const Spot& v = kVault[g_bank];
+        drawSpot(v);
+        if (!(native("IS_ENTITY_AT_COORD", A(me), F(v.x), F(v.y), F(v.z), F(2.0f), F(2.0f), F(3.0f), A(0), A(1), A(0)) & 0xFF)) {
+            text("MASUK KE BRANKAS", 0.43f, 0.77f);
+            return;
+        }
         native("DISABLE_CONTROL_ACTION", A(0), A(36), A(1));
         text("TEKAN STEALTH = AMBIL DUIT", 0.38f, 0.77f);
         if (!native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(36))) return;
@@ -275,6 +367,8 @@ EXPORT bool luvhub_plugin_init() {
     g_npcBank = -1;
     g_labelMs = 10000;
     g_bank = g_lastBank = -1;
+    g_open = -1;
+    g_atmMs = g_atm = g_atmDone = g_atmCool = 0;
     g_teller = g_ms = g_loot = g_total = g_bags = g_last = 0;
     return g_call != nullptr;
 }
@@ -291,6 +385,8 @@ EXPORT void luvhub_plugin_tick() {
 EXPORT void luvhub_plugin_unload() {
     reset();
     removeNpc();
+    if (g_open >= 0) vaultDoor(g_open, false);
+    g_open = -1;
     for (int i = 0; i < 6; i++)
         if (g_blip[i]) native("REMOVE_BLIP", S((const char*)&g_blip[i]));
     memset(g_blip, 0, sizeof(g_blip));
