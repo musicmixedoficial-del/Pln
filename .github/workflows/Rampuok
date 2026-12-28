@@ -1,0 +1,11 @@
+on: [push, workflow_dispatch]
+jobs:
+  rampok:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++ -shared -fPIC -O2 -static-libstdc++ Rampok_v1.cpp -o Rampok_v1.so -ldl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rampok_v1
+          path: Rampok_v1.so
