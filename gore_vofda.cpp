@@ -20,6 +20,8 @@ static const VofdaApi* api = nullptr;
 static int current = 0, health = 0, splashPed = 0, splashLeft = 0, startTime = 0;
 static uint32_t lastFrame = 0xFFFFFFFFu;
 
+static int hitUntil = 0, headUntil = 0;
+
 static uint64_t A(int v)   { return (uint64_t)(int64_t)v; }
 static uint64_t F(float v) { uint32_t b; memcpy(&b, &v, 4); return b; }
 static uint64_t S(const char* s) { return (uint64_t)(uintptr_t)s; }
@@ -32,6 +34,10 @@ static int call(uint64_t hash, T... args) {
     if (!handler) return 0;
     api->invoke(handler, (uint32_t)sizeof...(args), in);
     return (int)(uint32_t)*api->result;
+}
+
+static void dot(float x, int r, int g, int b) {
+    call(DRAW_RECT, F(x), F(0.08f), F(0.012f), F(0.022f), A(r), A(g), A(b), A(255));
 }
 
 static void damagePack(int ped, const char* name) {
@@ -50,6 +56,7 @@ static void splash(int ped) {
 }
 
 static void reset() {
+    hitUntil = headUntil = 0;
     current = health = splashPed = splashLeft = startTime = 0;
     lastFrame = 0xFFFFFFFFu;
 }
@@ -57,6 +64,8 @@ static void reset() {
 static void onDamage(int ped) {
     int bone = 0;
     call(GET_PED_LAST_DAMAGE_BONE, A(ped), P(&bone));
+    hitUntil = call(GET_GAME_TIMER) + 3000;
+    if (bone == 31086 || bone == 39317) headUntil = hitUntil;
     damagePack(ped, "BigHitByVehicle");
     damagePack(ped, "SCR_Torture");
 
@@ -97,10 +106,13 @@ EXPORT void plugin_tick() {
     if (!api || *api->frame == lastFrame) return;
     lastFrame = *api->frame;
 
+    // VERSI TES: titik petunjuk di atas layar
     int now = call(GET_GAME_TIMER);
-    if (!startTime) startTime = now;
-    if (now - startTime < 120000)        // kotak hijau kecil, 2 menit pertama
-        call(DRAW_RECT, F(0.30f), F(0.08f), F(0.008f), F(0.0173f), A(0), A(255), A(0), A(255));
+    dot(0.30f, 0, 255, 0);                       // hijau : mod jalan
+    if (now > 0) dot(0.32f, 255, 255, 255);      // putih : hasil native terbaca
+    if (current) dot(0.34f, 255, 255, 0);        // kuning: target terkunci
+    if (now < hitUntil) dot(0.36f, 255, 0, 0);   // merah : damage terbaca
+    if (now < headUntil) dot(0.38f, 0, 80, 255); // biru  : kena kepala/leher
 
     call(REQUEST_NAMED_PTFX_ASSET, S("core"));
 
@@ -108,17 +120,17 @@ EXPORT void plugin_tick() {
         if (--splashLeft % 6 == 0) splash(splashPed);
     }
 
+    if (current && call(DOES_ENTITY_EXIST, A(current))) {
+        int h = call(GET_ENTITY_HEALTH, A(current));
+        bool hit = h < health;
+        health = h;
+        if (hit) onDamage(current);
+    }
+
     int aimed = 0;
     if (call(GET_ENTITY_PLAYER_IS_FREE_AIMING_AT, A(call(PLAYER_ID)), P(&aimed))
         && aimed && aimed != current && call(IS_ENTITY_A_PED, A(aimed))) {
         current = aimed;
         health = call(GET_ENTITY_HEALTH, A(current));
-        return;
     }
-
-    if (!current || !call(DOES_ENTITY_EXIST, A(current))) return;
-    int h = call(GET_ENTITY_HEALTH, A(current));
-    bool hit = h < health;
-    health = h;
-    if (hit) onDamage(current);
 }
