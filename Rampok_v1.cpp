@@ -55,8 +55,47 @@ static void makeBlips() {
     for (int i = 0; i < 6; i++) {
         if (g_blip[i]) continue;
         g_blip[i] = native("ADD_BLIP_FOR_COORD", F(kBank[i].x), F(kBank[i].y), F(kBank[i].z));
-        if (g_blip[i]) native("SET_BLIP_SPRITE", A(g_blip[i]), A(108));   // ikon dolar
     }
+}
+
+// Teks status + waypoint ke bank terdekat, supaya ketahuan mod-nya jalan atau tidak
+static bool g_marked = false;
+static int g_labelMs = 10000;
+
+// Tulisan status: kecil, di kanan bawah, hilang sendiri setelah 10 detik
+static void small(const char* s, float x, float y) {
+    native("SET_TEXT_FONT", A(0));
+    native("SET_TEXT_SCALE", F(0.0f), F(0.26f));
+    native("SET_TEXT_COLOUR", A(255), A(255), A(255), A(200));
+    native("SET_TEXT_OUTLINE");
+    native("BEGIN_TEXT_COMMAND_DISPLAY_TEXT", S("STRING"));
+    native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", S(s));
+    native("END_TEXT_COMMAND_DISPLAY_TEXT", F(x), F(y), A(0));
+}
+
+
+static void status(int me) {
+    int n = 0;
+    for (int i = 0; i < 6; i++) n += g_blip[i] != 0;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "RAMPOK AKTIF - TITIK BANK: %d/6", n);
+    if (g_labelMs > 0) small(buf, 0.75f, 0.905f);
+    if (g_marked) return;
+
+    const uint64_t in[] = { A(me), F(0.0f), F(0.0f), F(0.0f) };
+    uint64_t out[8] = {0};
+    if (!g_call("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", in, 4, out)) return;
+    float x, y;
+    memcpy(&x, &out[0], 4);
+    memcpy(&y, &out[1], 4);
+    int best = 0;
+    float bestD = 1e12f;
+    for (int i = 0; i < 6; i++) {
+        float d = (kBank[i].x - x) * (kBank[i].x - x) + (kBank[i].y - y) * (kBank[i].y - y);
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    native("SET_NEW_WAYPOINT", F(kBank[best].x), F(kBank[best].y));
+    g_marked = true;
 }
 
 static void releaseTeller() {
@@ -91,6 +130,8 @@ static void rob(int dt) {
     int me = native("PLAYER_PED_ID");
     int player = native("PLAYER_ID");
     makeBlips();
+    status(me);
+    if (g_labelMs > 0) g_labelMs -= dt;
 
     if (native("IS_PED_DEAD_OR_DYING", A(me), A(1))) { reset(); return; }
     if (g_total > 0) money("TOTAL AMAN: $%d", g_total, 0.42f, 0.08f);
@@ -176,6 +217,8 @@ EXPORT bool luvhub_plugin_init() {
     g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
     memset(g_blip, 0, sizeof(g_blip));
     g_stage = IDLE;
+    g_marked = false;
+    g_labelMs = 10000;
     g_bank = g_lastBank = -1;
     g_teller = g_ms = g_loot = g_total = g_bags = g_last = 0;
     return g_call != nullptr;
