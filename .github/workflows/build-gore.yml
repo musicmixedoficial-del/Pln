@@ -1,0 +1,13 @@
+on: [push, workflow_dispatch]
+jobs:
+  gore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 gen_natives.py
+      - run: $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++ -shared -fPIC -O2 -nostdlib++ gore_vofda.cpp -o gore_vofda.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gore_vofda
+          path: gore_vofda.so
+          
