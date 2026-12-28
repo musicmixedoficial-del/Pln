@@ -5,11 +5,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build semua .cpp
+      - name: Build mod
         run: |
           CXX="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
           mkdir out
-          for f in *.cpp; do
+          for f in Rampok_v1.cpp LSOjek_v1.cpp; do
             "$CXX" -shared -fPIC -O2 -std=c++17 -static-libstdc++ "$f" -o "out/${f%.cpp}.so" -ldl
           done
       - uses: actions/upload-artifact@v4
