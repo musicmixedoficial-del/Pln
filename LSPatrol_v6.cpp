@@ -13,15 +13,18 @@ static int g_last = 0, g_sprintMs = 0, g_jumpMs = 0, g_flashMs = 0;
 
 // --- Suara "lo awas!" diputar lewat AAudio (Android 8+) ---
 #include "lo_awas.h"
+#include "tilang_sound.h"
 static void* g_audio = nullptr;      // libaaudio.so
 static void* g_stream = nullptr;
 static int g_pos = 0;
-static const int kSamples = (int)(sizeof(kLoAwas) / sizeof(kLoAwas[0]));
+static const int16_t* g_snd = nullptr;   // suara yang sedang diputar
+static int g_sndLen = 0;
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static int onAudio(void*, void*, void* out, int32_t frames) {
     int16_t* o = (int16_t*)out;
-    for (int i = 0; i < frames; i++) o[i] = g_pos < kSamples ? kLoAwas[g_pos++] : 0;
-    return g_pos < kSamples ? 0 : 1;   // 0 = lanjut, 1 = berhenti
+    for (int i = 0; i < frames; i++) o[i] = g_pos < g_sndLen ? g_snd[g_pos++] : 0;
+    return g_pos < g_sndLen ? 0 : 1;   // 0 = lanjut, 1 = berhenti
 }
 
 template <typename T> static T sym(const char* n) { return (T)dlsym(g_audio, n); }
@@ -31,7 +34,7 @@ static void stopSound() {
     g_stream = nullptr;
 }
 
-static void playSound() {
+static void playSound(const int16_t* data, int len) {
     if (!g_audio) g_audio = dlopen("libaaudio.so", RTLD_NOW);
     if (!g_audio) return;
     stopSound();
@@ -43,6 +46,8 @@ static void playSound() {
     sym<Set>("AAudioStreamBuilder_setSampleRate")(b, 22050);
     typedef int (*Cb)(void*, void*, void*, int32_t);
     sym<void (*)(void*, Cb, void*)>("AAudioStreamBuilder_setDataCallback")(b, onAudio, nullptr);
+    g_snd = data;
+    g_sndLen = len;
     g_pos = 0;
     if (sym<int (*)(void*, void**)>("AAudioStreamBuilder_openStream")(b, &g_stream) == 0)
         sym<int (*)(void*)>("AAudioStream_requestStart")(g_stream);
@@ -157,7 +162,7 @@ static void mission(int dt) {
     play(ped, "mp_arrest_paired", "crook_p2_back_right", 3800, 0);
     g_arrest = ped;
     g_arrestMs = 0;
-    playSound();
+    playSound(kLoAwas, COUNT(kLoAwas));
     g_target = g_holdMs = 0;
 }
 
@@ -275,7 +280,9 @@ static void crime(int dt) {
         text("ADA PERAMPOKAN TOKO! Cek waypoint di peta", 0.33f, 0.24f);
         if (native("IS_ENTITY_AT_COORD", A(me), F(SHOP_X), F(SHOP_Y), F(SHOP_Z),
                    F(40.0f), F(40.0f), F(20.0f), A(0), A(1), A(0))) {
-            g_crim = spawnCriminal("g_m_y_mexgoon_01", SHOP_X, SHOP_Y, SHOP_Z);
+            float at[3];
+            if (!coords(0.0f, 12.0f, at)) return;
+            g_crim = spawnCriminal("g_m_y_mexgoon_01", at[0], at[1], at[2]);
             if (g_crim) {
                 native("GIVE_WEAPON_TO_PED", A(g_crim), A(native("GET_HASH_KEY", S("WEAPON_KNIFE"))), A(1), A(0), A(1));
                 native("TASK_SMART_FLEE_PED", A(g_crim), A(me), F(150.0f), A(-1), A(0), A(0));
@@ -365,7 +372,7 @@ static void wanted() {
     }
 }
 
-// --- Tilang: di mobil polisi, buntuti mobil lain lalu tekan klakson ---
+// --- Tilang: jalan kaki, dekati mobil lalu tekan tombol stealth ---
 static int g_tCar = 0, g_tDriver = 0, g_tMs = 0, g_tLast = 0, g_tCount = 0, g_tReason = 0;
 static int g_tWrite = 0;               // lama menulis surat tilang
 static bool g_tWriting = false;
@@ -374,9 +381,14 @@ static void releaseTicket() {
     if (g_tWriting) native("CLEAR_PED_TASKS", A(native("PLAYER_PED_ID")));
     g_tWriting = false;
     g_tWrite = 0;
-    if (g_tDriver && native("DOES_ENTITY_EXIST", A(g_tDriver)) && native("DOES_ENTITY_EXIST", A(g_tCar))) {
-        native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(g_tDriver), A(0));
-        native("TASK_VEHICLE_DRIVE_WANDER", A(g_tDriver), A(g_tCar), F(18.0f), A(786603));
+    if (g_tCar && native("DOES_ENTITY_EXIST", A(g_tCar))) {
+        native("FREEZE_ENTITY_POSITION", A(g_tCar), A(0));
+        if (g_tDriver && native("DOES_ENTITY_EXIST", A(g_tDriver))) {
+            native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(g_tDriver), A(0));
+            native("TASK_VEHICLE_DRIVE_WANDER", A(g_tDriver), A(g_tCar), F(18.0f), A(786603));
+            native("SET_PED_AS_NO_LONGER_NEEDED", S((const char*)&g_tDriver));
+        }
+        native("SET_VEHICLE_AS_NO_LONGER_NEEDED", S((const char*)&g_tCar));
     }
     g_tCar = g_tDriver = g_tMs = 0;
 }
@@ -409,36 +421,43 @@ static void ticket(int dt) {
         }
 
         if (g_tMs >= 40000) { releaseTicket(); return; }   // tidak didatangi
-        text("TURUN DAN DATANGI PENGEMUDI", 0.38f, 0.77f);
+        text("DATANGI PENGEMUDI", 0.38f, 0.77f);
         if (!native("IS_PED_IN_ANY_VEHICLE", A(me), A(0))
             && native("IS_ENTITY_AT_ENTITY", A(me), A(g_tCar), F(3.0f), F(3.0f), F(2.0f), A(0), A(1), A(0))) {
+            native("SET_CURRENT_PED_WEAPON", A(me), A(native("GET_HASH_KEY", S("WEAPON_UNARMED"))), A(1));
             native("TASK_START_SCENARIO_IN_PLACE", A(me), S("WORLD_HUMAN_CLIPBOARD"), A(0), A(1));
             g_tWriting = true;
+            playSound(kBiolaSedih, COUNT(kBiolaSedih));
         }
         return;
     }
 
     int me = native("PLAYER_PED_ID");
-    if (!native("IS_PED_IN_ANY_VEHICLE", A(me), A(0))) return;
-    int mine = native("GET_VEHICLE_PED_IS_IN", A(me), A(0));
-    if (native("GET_ENTITY_MODEL", A(mine)) != native("GET_HASH_KEY", S("police"))) return;
+    if (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0))) return;   // tilang sambil jalan kaki
 
     float at[3];
-    if (!coords(0.0f, 10.0f, at)) return;
+    if (!coords(0.0f, 2.0f, at)) return;
     int veh = native("GET_CLOSEST_VEHICLE", F(at[0]), F(at[1]), F(at[2]), F(8.0f), A(0), A(70));
-    if (!veh || veh == mine || veh == g_tLast) return;
+    if (!veh || veh == g_tLast) return;
     int driver = native("GET_PED_IN_VEHICLE_SEAT", A(veh), A(-1));
     if (!driver || driver == me || native("IS_PED_DEAD_OR_DYING", A(driver), A(1))) return;
 
-    text("KLAKSON = TILANG", 0.42f, 0.77f);
-    if (!native("IS_CONTROL_JUST_PRESSED", A(0), A(86))) return;   // 86 = klakson
+    native("DISABLE_CONTROL_ACTION", A(0), A(36), A(1));        // 36 = tombol stealth
+    text("TEKAN STEALTH = TILANG", 0.40f, 0.72f);
+    if (!native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(36))) return;
 
+    native("SET_ENTITY_AS_MISSION_ENTITY", A(veh), A(1), A(1));
+    native("SET_ENTITY_AS_MISSION_ENTITY", A(driver), A(1), A(1));
     native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(driver), A(1));
+    native("SET_PED_FLEE_ATTRIBUTES", A(driver), A(0), A(0));
+    native("SET_VEHICLE_FORWARD_SPEED", A(veh), F(0.0f));
+    native("FREEZE_ENTITY_POSITION", A(veh), A(1));
     native("TASK_VEHICLE_TEMP_ACTION", A(driver), A(veh), A(6), A(46000));
     g_tCar = g_tLast = veh;
     g_tDriver = driver;
     g_tMs = 0;
     g_tReason = g_tCount % 4;
+    playSound(kJanganBergerak, COUNT(kJanganBergerak));
 }
 
 EXPORT bool luvhub_plugin_init() {
