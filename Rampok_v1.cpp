@@ -53,8 +53,14 @@ static bool nearBank(int me, int i, float r) {
 
 static void makeBlips() {
     for (int i = 0; i < 6; i++) {
-        if (g_blip[i]) continue;
-        g_blip[i] = native("ADD_BLIP_FOR_COORD", F(kBank[i].x), F(kBank[i].y), F(kBank[i].z));
+        // buat ulang kalau blip belum ada atau sudah hilang dari game
+        if (!g_blip[i] || !(native("DOES_BLIP_EXIST", A(g_blip[i])) & 0xFF))
+            g_blip[i] = native("ADD_BLIP_FOR_COORD", F(kBank[i].x), F(kBank[i].y), F(kBank[i].z));
+        if (!g_blip[i]) continue;
+        // pasang ulang ikon tiap tick
+        native("SET_BLIP_SPRITE", A(g_blip[i]), A(108));      // ikon $
+        native("SET_BLIP_COLOUR", A(g_blip[i]), A(2));        // hijau
+        native("SET_BLIP_SCALE", A(g_blip[i]), F(0.9f));
     }
 }
 
@@ -78,7 +84,8 @@ static void status(int me) {
     int n = 0;
     for (int i = 0; i < 6; i++) n += g_blip[i] != 0;
     char buf[64];
-    snprintf(buf, sizeof(buf), "RAMPOK AKTIF - TITIK BANK: %d/6", n);
+    snprintf(buf, sizeof(buf), "RAMPOK V2 - BANK: %d/6 - IKON: %d", n,
+             g_blip[0] ? native("GET_BLIP_SPRITE", A(g_blip[0])) : -1);
     if (g_labelMs > 0) small(buf, 0.75f, 0.905f);
     if (g_marked) return;
 
