@@ -348,6 +348,99 @@ static void friends(int dt) {
     if (g_wantFriends && spawnFriends()) g_wantFriends = false;
 }
 
+// --- Anti wanted selama Police Mode ON ---
+static bool g_noWanted = false;
+
+static void wanted() {
+    if (g_police) {
+        int player = native("PLAYER_ID");
+        native("SET_MAX_WANTED_LEVEL", A(0));
+        native("CLEAR_PLAYER_WANTED_LEVEL", A(player));
+        native("SET_POLICE_IGNORE_PLAYER", A(player), A(1));
+        g_noWanted = true;
+    } else if (g_noWanted) {
+        native("SET_MAX_WANTED_LEVEL", A(5));
+        native("SET_POLICE_IGNORE_PLAYER", A(native("PLAYER_ID")), A(0));
+        g_noWanted = false;
+    }
+}
+
+// --- Tilang: di mobil polisi, buntuti mobil lain lalu tekan klakson ---
+static int g_tCar = 0, g_tDriver = 0, g_tMs = 0, g_tLast = 0, g_tCount = 0, g_tReason = 0;
+static int g_tWrite = 0;               // lama menulis surat tilang
+static bool g_tWriting = false;
+
+static void releaseTicket() {
+    if (g_tWriting) native("CLEAR_PED_TASKS", A(native("PLAYER_PED_ID")));
+    g_tWriting = false;
+    g_tWrite = 0;
+    if (g_tDriver && native("DOES_ENTITY_EXIST", A(g_tDriver)) && native("DOES_ENTITY_EXIST", A(g_tCar))) {
+        native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(g_tDriver), A(0));
+        native("TASK_VEHICLE_DRIVE_WANDER", A(g_tDriver), A(g_tCar), F(18.0f), A(786603));
+    }
+    g_tCar = g_tDriver = g_tMs = 0;
+}
+
+static void ticket(int dt) {
+    static const char* const kReason[] = {
+        "TILANG: Ngebut, denda $500",
+        "TILANG: Terobos lampu merah, denda $300",
+        "TILANG: Lawan arah, denda $750",
+        "TILANG: Lampu mati, denda $150",
+    };
+    char info[] = "DITILANG: 000";
+    int n = g_tCount > 999 ? 999 : g_tCount, L = sizeof(info) - 1;
+    info[L - 3] = (char)('0' + n / 100);
+    info[L - 2] = (char)('0' + n / 10 % 10);
+    info[L - 1] = (char)('0' + n % 10);
+    text(info, 0.42f, 0.08f);
+
+    if (g_tCar) {                    // sedang ditilang
+        g_tMs += dt;
+        int me = native("PLAYER_PED_ID");
+        if (!native("DOES_ENTITY_EXIST", A(g_tCar)) || !native("DOES_ENTITY_EXIST", A(g_tDriver))
+            || native("IS_PED_DEAD_OR_DYING", A(g_tDriver), A(1))) { releaseTicket(); return; }
+
+        if (g_tWriting) {
+            g_tWrite += dt;
+            text(kReason[g_tReason], 0.38f, 0.72f);
+            if (g_tWrite >= 6000) { g_tCount++; releaseTicket(); }
+            return;
+        }
+
+        if (g_tMs >= 40000) { releaseTicket(); return; }   // tidak didatangi
+        text("TURUN DAN DATANGI PENGEMUDI", 0.38f, 0.77f);
+        if (!native("IS_PED_IN_ANY_VEHICLE", A(me), A(0))
+            && native("IS_ENTITY_AT_ENTITY", A(me), A(g_tCar), F(3.0f), F(3.0f), F(2.0f), A(0), A(1), A(0))) {
+            native("TASK_START_SCENARIO_IN_PLACE", A(me), S("WORLD_HUMAN_CLIPBOARD"), A(0), A(1));
+            g_tWriting = true;
+        }
+        return;
+    }
+
+    int me = native("PLAYER_PED_ID");
+    if (!native("IS_PED_IN_ANY_VEHICLE", A(me), A(0))) return;
+    int mine = native("GET_VEHICLE_PED_IS_IN", A(me), A(0));
+    if (native("GET_ENTITY_MODEL", A(mine)) != native("GET_HASH_KEY", S("police"))) return;
+
+    float at[3];
+    if (!coords(0.0f, 10.0f, at)) return;
+    int veh = native("GET_CLOSEST_VEHICLE", F(at[0]), F(at[1]), F(at[2]), F(8.0f), A(0), A(70));
+    if (!veh || veh == mine || veh == g_tLast) return;
+    int driver = native("GET_PED_IN_VEHICLE_SEAT", A(veh), A(-1));
+    if (!driver || driver == me || native("IS_PED_DEAD_OR_DYING", A(driver), A(1))) return;
+
+    text("KLAKSON = TILANG", 0.42f, 0.77f);
+    if (!native("IS_CONTROL_JUST_PRESSED", A(0), A(86))) return;   // 86 = klakson
+
+    native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(driver), A(1));
+    native("TASK_VEHICLE_TEMP_ACTION", A(driver), A(veh), A(6), A(46000));
+    g_tCar = g_tLast = veh;
+    g_tDriver = driver;
+    g_tMs = 0;
+    g_tReason = g_tCount % 4;
+}
+
 EXPORT bool luvhub_plugin_init() {
     void* lib = dlopen("libshv_ext.so", RTLD_NOW);
     if (!lib) return false;
@@ -365,6 +458,8 @@ EXPORT bool luvhub_plugin_init() {
     g_wantFriends = false;
     g_last = g_sprintMs = g_jumpMs = g_flashMs = 0;
     resetMission();
+    g_noWanted = false;
+    g_tCar = g_tDriver = g_tMs = g_tLast = g_tCount = 0;
     return g_call != nullptr;
 }
 
@@ -381,6 +476,8 @@ EXPORT void luvhub_plugin_tick() {
         if (!g_sprintFired && g_sprintMs >= 5000) {
             g_police = g_sprintFired = true;
             resetMission();
+            releaseTicket();
+            g_tLast = g_tCount = 0;
             g_flashMs = 60000;
         }
     } else { g_sprintMs = 0; g_sprintFired = false; }
@@ -399,13 +496,15 @@ EXPORT void luvhub_plugin_tick() {
 
     if (!g_police) finishArrest(false);
     uniform();
-    if (g_police) { mission(dt); backup(dt); crime(dt); friends(dt); }
+    wanted();
+    if (g_police) { mission(dt); backup(dt); crime(dt); friends(dt); ticket(dt); }
     else {
         g_wantCar = g_wasAiming = false; g_aimCount = 0;
         if (g_crim || g_robbery) endCrime();
         g_crimeTimer = 15000;
         g_wantFriends = false; g_presses = 0;
         dismissFriends();
+        releaseTicket();
     }
 
     text("LSPatrol MOD ACTIVE - Dibuat oleh: agus", 0.68f, 0.02f);
@@ -414,7 +513,9 @@ EXPORT void luvhub_plugin_tick() {
 
 EXPORT void luvhub_plugin_unload() {
     finishArrest(false);
+    releaseTicket();
+    g_police = false;
+    wanted();
     stopSound();
     g_call = nullptr;
-    g_police = false;
 }
