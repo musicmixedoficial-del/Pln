@@ -12,12 +12,15 @@ static const unsigned char SUARA[] = {73,68,51,4,0,0,0,0,1,34,84,88,88,88,0,0,0,
 static SLObjectItf sEngine = nullptr, sMix = nullptr, sPlayer = nullptr;
 static SLPlayItf sPlay = nullptr;
 static int sFd = -1;
+static int tahapSuara = 0;   // buat nyari rusak di mana
 
 static bool siapinSuara(const char* file) {
+    tahapSuara = 1;
     FILE* f = fopen(file, "wb");
     if (!f) return false;
     fwrite(SUARA, 1, sizeof(SUARA), f);
     fclose(f);
+    tahapSuara = 2;
     void* lib = dlopen("libOpenSLES.so", RTLD_NOW);
     if (!lib) return false;
     typedef SLresult (*Buat)(SLObjectItf*, SLuint32, const SLEngineOption*, SLuint32, const SLInterfaceID*, const SLboolean*);
@@ -27,6 +30,7 @@ static bool siapinSuara(const char* file) {
     const SLInterfaceID* idVol = (const SLInterfaceID*)dlsym(lib, "SL_IID_VOLUME");
     if (!buat || !idEngine || !idPlay || !idVol) return false;
 
+    tahapSuara = 3;
     SLEngineItf eng;
     if (buat(&sEngine, 0, nullptr, 0, nullptr, nullptr) != SL_RESULT_SUCCESS) return false;
     if ((*sEngine)->Realize(sEngine, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) return false;
@@ -34,6 +38,7 @@ static bool siapinSuara(const char* file) {
     if ((*eng)->CreateOutputMix(eng, &sMix, 0, nullptr, nullptr) != SL_RESULT_SUCCESS) return false;
     if ((*sMix)->Realize(sMix, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) return false;
 
+    tahapSuara = 4;
     sFd = open(file, O_RDONLY);
     if (sFd < 0) return false;
     SLDataLocator_AndroidFD loc = { SL_DATALOCATOR_ANDROIDFD, sFd, 0, (SLAint64)sizeof(SUARA) };
@@ -41,10 +46,12 @@ static bool siapinSuara(const char* file) {
     SLDataSource src = { &loc, &fmt };
     SLDataLocator_OutputMix out = { SL_DATALOCATOR_OUTPUTMIX, sMix };
     SLDataSink snk = { &out, nullptr };
+    tahapSuara = 5;
     const SLInterfaceID minta[] = { *idVol };
     const SLboolean wajib[] = { SL_BOOLEAN_TRUE };
     if ((*eng)->CreateAudioPlayer(eng, &sPlayer, &src, &snk, 1, minta, wajib) != SL_RESULT_SUCCESS) return false;
     if ((*sPlayer)->Realize(sPlayer, SL_BOOLEAN_FALSE) != SL_RESULT_SUCCESS) return false;
+    tahapSuara = 6;
     SLVolumeItf vol;
     if ((*sPlayer)->GetInterface(sPlayer, *idVol, &vol) == SL_RESULT_SUCCESS)
         (*vol)->SetVolumeLevel(vol, -111);   // 88% (dalam millibel)

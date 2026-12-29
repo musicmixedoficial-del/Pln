@@ -53,7 +53,30 @@ static char pesan[96];
 static int rnd(int n) { acak = acak * 1103515245u + 12345u; return (int)((acak >> 16) % n); }
 
 // Animasi + pancingan bawaan game
+static int batang = 0;   // objek pancingan di tangan
+static void buangPancing() {
+    static int h;
+    h = batang;
+    if (h) native("DELETE_OBJECT", (uint64_t)(uintptr_t)&h);
+    batang = 0;
+}
+// dipanggil tiap frame pas mancing: model bisa butuh beberapa frame buat ke-load
+static void pegangPancing() {
+    if (batang && (native("DOES_ENTITY_EXIST", A(batang)) & 0xff)) return;
+    int model = native("GET_HASH_KEY", S("prop_fishing_rod_01"));
+    native("REQUEST_MODEL", A(model));
+    if (!(native("HAS_MODEL_LOADED", A(model)) & 0xff)) return;
+    int me = native("PLAYER_PED_ID");
+    batang = native("CREATE_OBJECT", A(model), F(0), F(0), F(0), A(0), A(0), A(0));
+    if (!batang) return;
+    int tulang = native("GET_PED_BONE_INDEX", A(me), A(60309));   // tangan kiri
+    native("ATTACH_ENTITY_TO_ENTITY", A(batang), A(me), A(tulang), F(0), F(0), F(0), F(0), F(0), F(0),
+        A(1), A(0), A(0), A(0), A(2), A(1));
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(model));
+}
+
 static void pose(bool mancing) {
+    if (!mancing) buangPancing();
     int me = native("PLAYER_PED_ID");
     if (mancing) native("REQUEST_ANIM_DICT", S("mp_facial"));
     if (mancing) native("TASK_START_SCENARIO_IN_PLACE", A(me), S("WORLD_HUMAN_STAND_FISHING"), A(0), A(1));
@@ -126,6 +149,7 @@ static void kartu(int i) {
 static const int HARGA_JORAN = 50;
 static int joran = 0, jatuhMs = 0;
 static char path[256];
+static bool suaraOk = false;
 
 static void simpan() { FILE* f = fopen(path, "w"); if (f) { fprintf(f, "%d", joran); fclose(f); } }
 static void muatData() {
@@ -207,7 +231,7 @@ EXPORT bool luvhub_plugin_init() {
     muatData();
     char file[280];
     snprintf(file, sizeof(file), "%s.mp3", path);
-    siapinSuara(file);
+    suaraOk = siapinSuara(file);
     fase = SANTAI;
     last = waktu = msgMs = jatuhMs = 0;
     return g_call != nullptr;
@@ -249,9 +273,11 @@ EXPORT void luvhub_plugin_tick() {
 
     if (!joran && !diJual) { panel("Gak punya pancingan! Beli di minimarket", -1, 230, 80, 40); return; }
 
+    if ((fase == NUNGGU || fase == NYANGKUT) && jatuhMs <= 0) pegangPancing();
+
     // jatuh pas lagi mancing: balik lagi 2 detik kemudian
     if (fase != SANTAI) {
-        if (native("IS_PED_RAGDOLL", A(me)) & 0xff) jatuhMs = 2000;
+        if (native("IS_PED_RAGDOLL", A(me)) & 0xff) { jatuhMs = 2000; buangPancing(); }
         if (jatuhMs > 0) {
             jatuhMs -= dt;
             panel("Pancingan jatuh, tunggu...", jatuhMs / 2000.0f, 230, 80, 40);
@@ -318,6 +344,7 @@ EXPORT void luvhub_plugin_tick() {
             native("PLAY_FACIAL_ANIM", A(me), S("mic_chatter"), S("mp_facial"));
             if (rnd(100) < 25) { joran = 0; simpan(); snprintf(pesan, sizeof(pesan), "Pancingan ilang ditarik ikan!"); }
             else snprintf(pesan, sizeof(pesan), "Yah lepas, telat narik");
+            if (!suaraOk) snprintf(pesan, sizeof(pesan), "SUARA GAGAL, tahap %d", tahapSuara);
             msgMs = 3000; fase = SANTAI; pose(false);
         }
     }
@@ -328,6 +355,7 @@ EXPORT void luvhub_plugin_unload() {
     h = blip;
     if (h) native("REMOVE_BLIP", (uint64_t)(uintptr_t)&h);
     blip = 0;
+    buangPancing();
     matiinSuara();
     g_call = nullptr;
 }
