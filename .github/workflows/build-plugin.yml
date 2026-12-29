@@ -1,4 +1,4 @@
-name: Build Plugin Pln
+name: Build libcallouts.so
 
 on:
   push:
@@ -10,22 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Bikin natives.h
-        run: python3 gen_natives.py
-
-      - name: Build .so (arm64)
+      - name: Build ARM64
         run: |
-          set -e
-          CXX="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
-          mkdir -p out
-          for f in *.cpp; do
-            n=$(basename "$f" .cpp)
-            "$CXX" -std=c++17 -O2 -fPIC -shared -fvisibility=hidden \
-              -static-libstdc++ "$f" -o "out/lib$n.so" -ldl
-          done
-          ls -l out
+          "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" \
+            -std=c++17 -O2 -shared -fPIC -static-libstdc++ \
+            callouts_luvhub.cpp -o libcallouts.so -ldl -lm
 
       - uses: actions/upload-artifact@v4
         with:
-          name: plugin-pln
-          path: out/*.so
+          name: libcallouts
+          path: libcallouts.so
