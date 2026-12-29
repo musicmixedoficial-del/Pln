@@ -1,0 +1,28 @@
+name: Build Plugin Pln
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build .so (arm64)
+        run: |
+          set -e
+          CXX="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
+          mkdir -p out
+          for f in *.cpp; do
+            n=$(basename "$f" .cpp)
+            "$CXX" -std=c++17 -O2 -fPIC -shared -fvisibility=hidden \
+              -static-libstdc++ "$f" -o "out/lib$n.so" -ldl
+          done
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-luvhub
+          path: out/*.so
