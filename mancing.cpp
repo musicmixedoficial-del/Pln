@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "suara.h"
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
 
@@ -37,9 +38,13 @@ static void tulis(const char* s, float x, float y, float skala) {
 
 struct Ikan { const char* nama; int harga, peluang; };
 static const Ikan IKAN[] = { {"Sendal Jepit",1,15}, {"Teri",5,30}, {"Lele",20,25}, {"Kakap",60,18}, {"Tuna",150,9}, {"HIU!!",500,3} };
-static const float DERMAGA[3] = { -1850.0f, -1248.0f, 8.6f };
+static const float DERMAGA[3] = { -1850.0f, -1248.0f, 8.6f };   // Del Perro, sekalian tempat jual
+// tambah titik sendiri di sini: {x, y, z}
+static const float SPOT[][3] = { {-1850,-1248,8.6f}, {-3426,968,8.3f}, {-278,6638,7.5f}, {1302,4226,33.9f}, {-1612,5262,3.9f}, {3807,4478,4.0f}, {15,-2760,6.0f} };
 
-enum Fase { SANTAI, NUNGGU, NYANGKUT };
+enum Fase { SANTAI, LEMPAR, NUNGGU, NYANGKUT };
+static float tenaga = 0, arah = 1, tarik = 0;
+static int ikanIni = 0;
 static Fase fase = SANTAI;
 static int last = 0, waktu = 0, msgMs = 0, jumlah = 0, nilai = 0;
 static unsigned acak = 1;
@@ -50,16 +55,28 @@ static int rnd(int n) { acak = acak * 1103515245u + 12345u; return (int)((acak >
 // Animasi + pancingan bawaan game
 static void pose(bool mancing) {
     int me = native("PLAYER_PED_ID");
+    if (mancing) native("REQUEST_ANIM_DICT", S("mp_facial"));
     if (mancing) native("TASK_START_SCENARIO_IN_PLACE", A(me), S("WORLD_HUMAN_STAND_FISHING"), A(0), A(1));
     else native("CLEAR_PED_TASKS", A(me));
 }
 
+static const float TOKO[][2] = { {25.7f,-1347.3f}, {-48.5f,-1757.5f}, {-707.5f,-914.3f}, {373.9f,325.6f}, {1961.5f,3740.7f}, {1729.2f,6414.1f} };
 static int blip = 0;
 static void pasangBlip() {
     if (blip && (native("DOES_BLIP_EXIST", A(blip)) & 0xff)) return;
     blip = native("ADD_BLIP_FOR_COORD", F(DERMAGA[0]), F(DERMAGA[1]), F(DERMAGA[2]));
     native("SET_BLIP_SPRITE", A(blip), A(356));   // jangkar/dermaga
     native("SET_BLIP_COLOUR", A(blip), A(3));
+    for (int i = 1; i < (int)(sizeof(SPOT) / sizeof(SPOT[0])); i++) {
+        int b = native("ADD_BLIP_FOR_COORD", F(SPOT[i][0]), F(SPOT[i][1]), F(SPOT[i][2]));
+        native("SET_BLIP_SPRITE", A(b), A(356));
+        native("SET_BLIP_COLOUR", A(b), A(3));
+    }
+    for (const auto& t : TOKO) {
+        int b = native("ADD_BLIP_FOR_COORD", F(t[0]), F(t[1]), F(30.0f));
+        native("SET_BLIP_SPRITE", A(b), A(52));
+        native("SET_BLIP_COLOUR", A(b), A(2));
+    }
 }
 
 // ===== GRAFIK =====
@@ -105,6 +122,51 @@ static void kartu(int i) {
     tulis(t, 0.43f, 0.43f, 0.5f);
 }
 
+// ===== PANCINGAN =====
+static const int HARGA_JORAN = 50;
+static int joran = 0, jatuhMs = 0;
+static char path[256];
+
+static void simpan() { FILE* f = fopen(path, "w"); if (f) { fprintf(f, "%d", joran); fclose(f); } }
+static void muatData() {
+    char pkg[128] = {0};
+    FILE* f = fopen("/proc/self/cmdline", "r");
+    if (f) { fread(pkg, 1, sizeof(pkg) - 1, f); fclose(f); }
+    snprintf(path, sizeof(path), "/data/data/%s/files/mancing_joran.txt", pkg);
+    joran = 0;
+    if ((f = fopen(path, "r"))) { if (fscanf(f, "%d", &joran) != 1) joran = 0; fclose(f); }
+}
+
+// true kalo uang cukup dan udah dipotong
+static bool bayar(int harga) {
+    int me = native("PLAYER_PED_ID");
+    int model = native("GET_ENTITY_MODEL", A(me));
+    const char* nama[] = { "player_zero", "player_one", "player_two" };
+    const char* stat[] = { "SP0_TOTAL_CASH", "SP1_TOTAL_CASH", "SP2_TOTAL_CASH" };
+    for (int k = 0; k < 3; k++) {
+        if (model != native("GET_HASH_KEY", S(nama[k]))) continue;
+        int h = native("GET_HASH_KEY", S(stat[k]));
+        static int uang;
+        uang = 0;
+        native("STAT_GET_INT", A(h), (uint64_t)(uintptr_t)&uang, A(-1));
+        if (uang < harga) return false;
+        native("STAT_SET_INT", A(h), A(uang - harga), A(1));
+        return true;
+    }
+    return false;
+}
+
+static bool diToko() {
+    const uint64_t in[] = { A(native("PLAYER_PED_ID")), F(0.0f), F(0.0f), F(0.0f) };
+    uint64_t out[8] = {0};
+    if (!g_call("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", in, 4, out)) return false;
+    float p[2];
+    for (int i = 0; i < 2; i++) memcpy(&p[i], &out[i], 4);
+    for (const auto& t : TOKO)
+        if ((p[0] - t[0]) * (p[0] - t[0]) + (p[1] - t[1]) * (p[1] - t[1]) < 16) return true;
+    return false;
+}
+
 static bool jual() {
     int me = native("PLAYER_PED_ID");
     int model = native("GET_ENTITY_MODEL", A(me));
@@ -122,12 +184,18 @@ static bool jual() {
     return false;
 }
 
+static float dekatSpot = 1e9f;   // jarak ke spot mancing terdekat
 static float jarakDermaga() {
     const uint64_t in[] = { A(native("PLAYER_PED_ID")), F(0.0f), F(0.0f), F(0.0f) };
     uint64_t out[8] = {0};
     if (!g_call("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", in, 4, out)) return 1e9f;
     float p[3];
     for (int i = 0; i < 3; i++) memcpy(&p[i], &out[i], 4);
+    dekatSpot = 1e9f;
+    for (const auto& t : SPOT) {
+        float dx = p[0] - t[0], dy = p[1] - t[1], j = sqrtf(dx * dx + dy * dy);
+        if (j < dekatSpot) dekatSpot = j;
+    }
     float x = p[0] - DERMAGA[0], y = p[1] - DERMAGA[1];
     return sqrtf(x * x + y * y);
 }
@@ -136,8 +204,12 @@ EXPORT bool luvhub_plugin_init() {
     void* lib = dlopen("libshv_ext.so", RTLD_NOW);
     if (!lib) return false;
     g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
+    muatData();
+    char file[280];
+    snprintf(file, sizeof(file), "%s.mp3", path);
+    siapinSuara(file);
     fase = SANTAI;
-    last = waktu = msgMs = 0;
+    last = waktu = msgMs = jatuhMs = 0;
     return g_call != nullptr;
 }
 
@@ -154,13 +226,39 @@ EXPORT void luvhub_plugin_tick() {
 
     int me = native("PLAYER_PED_ID");
     bool diKendaraan = (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) != 0;
+    // beli pancingan di minimarket
+    if (!joran && !diKendaraan && diToko()) {
+        native("DISABLE_CONTROL_ACTION", A(0), A(27), A(1));
+        panel("Tombol HP = beli pancingan ($50)", -1, 30, 130, 210);
+        if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(27)) & 0xff) {
+            tangkapan = -1;
+            if (bayar(HARGA_JORAN)) { joran = 1; simpan(); snprintf(pesan, sizeof(pesan), "Pancingan kebeli"); }
+            else snprintf(pesan, sizeof(pesan), "Duit kurang (belanja pake Michael, Franklin, Trevor)");
+            msgMs = 3000;
+        }
+        return;
+    }
+
     float d = jarakDermaga();
-    bool bisa = !diKendaraan && (d < 80 || (native("IS_ENTITY_IN_WATER", A(me)) & 0xff));
+    bool bisa = !diKendaraan && (dekatSpot < 60 || (native("IS_ENTITY_IN_WATER", A(me)) & 0xff));
     if (!bisa) { if (fase != SANTAI) pose(false); fase = SANTAI; return; }
 
     bool diJual = d < 8 && jumlah > 0 && fase == SANTAI;
     native("DISABLE_CONTROL_ACTION", A(0), A(27), A(1));
     bool tekan = (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(27)) & 0xff) != 0;
+
+    if (!joran && !diJual) { panel("Gak punya pancingan! Beli di minimarket", -1, 230, 80, 40); return; }
+
+    // jatuh pas lagi mancing: balik lagi 2 detik kemudian
+    if (fase != SANTAI) {
+        if (native("IS_PED_RAGDOLL", A(me)) & 0xff) jatuhMs = 2000;
+        if (jatuhMs > 0) {
+            jatuhMs -= dt;
+            panel("Pancingan jatuh, tunggu...", jatuhMs / 2000.0f, 230, 80, 40);
+            if (jatuhMs <= 0) { pose(true); fase = NUNGGU; waktu = 5000 + rnd(10000); }
+            return;
+        }
+    }
 
     if (fase == SANTAI) {
         char t[96];
@@ -175,24 +273,51 @@ EXPORT void luvhub_plugin_tick() {
             msgMs = 3000;
         } else {
             acak ^= (unsigned)now;
-            fase = NUNGGU; waktu = 5000 + rnd(10000); tangkapan = -1; msgMs = 0; pose(true);
+            fase = LEMPAR; tenaga = 0; arah = 1; tangkapan = -1; msgMs = 0;
+        }
+    } else if (fase == LEMPAR) {
+        tenaga += arah * dt / 900.0f;
+        if (tenaga >= 1) { tenaga = 1; arah = -1; }
+        if (tenaga <= 0) { tenaga = 0; arah = 1; }
+        panel("HP = lempar! Pas penuh = PERFECT", tenaga, 60, 180, 90);
+        if (tekan) {
+            bool pas = tenaga > 0.85f;
+            fase = NUNGGU; pose(true);
+            waktu = (pas ? 2000 : 7000 - (int)(tenaga * 3000)) + rnd(4000);
+            snprintf(pesan, sizeof(pesan), pas ? "PERFECT!" : "Kelempar"); msgMs = 1500;
         }
     } else if (fase == NUNGGU) {
         waktu -= dt;
         panel("Nunggu ikan... (HP = batal)", 1.0f - waktu / 15000.0f, 30, 130, 210);
         if (tekan) { fase = SANTAI; pose(false); }
-        else if (waktu <= 0) { fase = NYANGKUT; waktu = 2000; }
-    } else {
-        waktu -= dt;
-        panel("STRIKE!! Pencet HP sekarang!", waktu / 2000.0f, 230, 80, 40);
-        if (tekan) {
+        else if (waktu <= 0) {
             int r = rnd(100), i = 0;
             while (r >= IKAN[i].peluang) r -= IKAN[i++].peluang;
+            ikanIni = i; tarik = 0.25f; fase = NYANGKUT; waktu = 6000;
+        }
+    } else {
+        // spam HP sampe bar penuh; ikan mahal lebih ngelawan
+        static const float LAWAN[] = { 0.05f, 0.08f, 0.14f, 0.22f, 0.30f, 0.40f };
+        waktu -= dt;
+        tarik -= LAWAN[ikanIni] * dt / 1000.0f;
+        if (tarik < 0) tarik = 0;
+        if (tekan) tarik += 0.09f;
+        tulis("!", 0.495f, 0.28f, 1.6f);
+        char t[64];
+        snprintf(t, sizeof(t), "SPAM HP!! Tarik!  (%d detik)", waktu / 1000 + 1);
+        panel(t, tarik, 230, 80, 40);
+        if (tarik >= 1) {
+            int i = ikanIni;
             jumlah++; nilai += IKAN[i].harga;
             tangkapan = i;
             msgMs = 3000; fase = SANTAI; pose(false);
         } else if (waktu <= 0) {
-            tangkapan = -1; snprintf(pesan, sizeof(pesan), "Yah lepas, telat narik");
+            tangkapan = -1;
+            ngomong();
+            native("REQUEST_ANIM_DICT", S("mp_facial"));
+            native("PLAY_FACIAL_ANIM", A(me), S("mic_chatter"), S("mp_facial"));
+            if (rnd(100) < 25) { joran = 0; simpan(); snprintf(pesan, sizeof(pesan), "Pancingan ilang ditarik ikan!"); }
+            else snprintf(pesan, sizeof(pesan), "Yah lepas, telat narik");
             msgMs = 3000; fase = SANTAI; pose(false);
         }
     }
@@ -203,5 +328,6 @@ EXPORT void luvhub_plugin_unload() {
     h = blip;
     if (h) native("REMOVE_BLIP", (uint64_t)(uintptr_t)&h);
     blip = 0;
+    matiinSuara();
     g_call = nullptr;
 }
