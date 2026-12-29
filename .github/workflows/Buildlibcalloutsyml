@@ -1,0 +1,22 @@
+name: Build libcallouts.so
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ARM64
+        run: |
+          "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang++" \
+            -std=c++17 -O2 -shared -fPIC -static-libstdc++ \
+            callouts_luvhub.cpp -o libcallouts.so -ldl -lm
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libcallouts
+          path: libcallouts.so
