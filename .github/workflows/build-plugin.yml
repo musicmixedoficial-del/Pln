@@ -10,6 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Bikin natives.h
+        run: python3 gen_natives.py
+
       - name: Build .so (arm64)
         run: |
           set -e
@@ -24,5 +27,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: plugin-luvhub
+          name: plugin-pln
           path: out/*.so
