@@ -23,7 +23,7 @@ static int native(const char* name, T... args) {
 // Ubah angka di sini kalau mau
 static const float WARNA = 0.45f;  // 0 = warna asli, 1 = efek penuh
 static const float ENTENG = 0.8f;  // SD 685: 0.6 - 0.8, SD 855: 1.0
-static const int MS_PER_MENIT = 8000;  // bawaan game 2000, makin gede makin lambat
+static const int MS_PER_MENIT = 60000;  // bawaan game 2000, makin gede makin lambat
 static int g_lalu = 0, g_tabung = 0;
 static const bool SENJA = false;  // true = selalu sore + jalan basah
 static int g_jam = -1;
