@@ -1,4 +1,4 @@
-// Kota hidup: warga beraktivitas, polisi adil, samaran. Plugin berdiri sendiri
+// Pln: kota hidup + grafik realistis dalam satu plugin
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
@@ -86,7 +86,7 @@ static const Tempat TEMPAT[] = {
 };
 static const int JML = sizeof(TEMPAT) / sizeof(TEMPAT[0]);
 static int g_ped[JML][10] = {{0}};
-static const int ADA_MOBIL = 10;
+static const int ADA_MOBIL = 6;
 static int g_mobil[ADA_MOBIL] = {0}, g_supir[ADA_MOBIL] = {0};
 
 static void lepas(int& ent) {
@@ -382,10 +382,76 @@ static void bensin(int me, int now) {
     teks(info, 0.86f, 0.24f, 255, 210, 60);
 }
 
+// ===== Grafik, jam, cuaca, kepadatan =====
+// Ubah angka di sini kalau mau
+static const float WARNA = 0.85f;  // 0 = warna asli, 1 = efek penuh
+static const float ENTENG = 1.0f;  // SD 685: 0.6 - 0.8, SD 855: 1.0
+static const int MS_PER_MENIT = 60000;  // bawaan game 2000, makin gede makin lambat
+static int g_lalu = 0, g_tabung = 0;
+static const bool SENJA = false;  // true = selalu sore + jalan basah
+static int g_jam = -1;
+static bool g_pasang = false;
+
+static void realistis_reset() {
+    g_jam = -1;
+    g_pasang = false;
+}
+
+static void realistis_tick() {
+    if (!g_call) return;
+    if (!g_pasang) {
+        native("SET_TIMECYCLE_MODIFIER", S("cinema"));
+        native("SET_TIMECYCLE_MODIFIER_STRENGTH", F(WARNA));
+        g_pasang = true;
+    }
+    // Jam dipegang plugin biar bisa dilambatin
+    int now = native("GET_GAME_TIMER");
+    int dt = g_lalu ? now - g_lalu : 0;
+    g_lalu = now;
+    if (dt > 0 && dt < 1000) g_tabung += dt;
+    native("PAUSE_CLOCK", A(1));
+    if (g_tabung >= MS_PER_MENIT) { g_tabung -= MS_PER_MENIT; native("ADD_TO_CLOCK_TIME", A(0), A(1), A(0)); }
+    native("OVERRIDE_LODSCALE_THIS_FRAME", F(1.15f));  // objek jauh sedikit lebih detail
+    native("SET_WANTED_LEVEL_MULTIPLIER", F(0.5f));  // polisi lebih santai
+    int jam = native("GET_CLOCK_HOURS");
+    if (SENJA) {
+        if (jam != 18) native("SET_CLOCK_TIME", A(18), A(30), A(0));
+        if (g_jam < 0) native("SET_WEATHER_TYPE_NOW_PERSIST", S("CLEARING"));
+        g_jam = jam = 18;
+    }
+
+    // Kepadatan kota ngikutin jam
+    float padat = 1.5f;
+    if ((jam >= 7 && jam <= 9) || (jam >= 16 && jam <= 19)) padat = 2.0f;  // jam sibuk
+    else if (jam >= 23 || jam <= 4) padat = 0.8f;                          // tengah malam
+    padat *= ENTENG;
+    native("SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", F(padat));
+    native("SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", F(padat));
+    native("SET_PED_DENSITY_MULTIPLIER_THIS_FRAME", F(padat));
+
+    // Cuaca ganti pelan-pelan tiap 3 jam game
+    if (!SENJA && jam != g_jam && (g_jam < 0 || jam % 3 == 0)) {
+        static const char* CUACA[] = { "CLEAR", "EXTRASUNNY", "CLOUDS", "CLEAR", "OVERCAST", "EXTRASUNNY", "FOGGY", "RAIN" };
+        unsigned acak = (unsigned)native("GET_GAME_TIMER") / 7;
+        native("SET_WEATHER_TYPE_OVERTIME_PERSIST", S(CUACA[acak % 8]), F(60.0f));
+    }
+    g_jam = jam;
+}
+
+static void realistis_unload() {
+    if (g_call) {
+        native("CLEAR_TIMECYCLE_MODIFIER");
+        native("CLEAR_WEATHER_TYPE_PERSIST");
+        native("PAUSE_CLOCK", A(0));
+        native("SET_WANTED_LEVEL_MULTIPLIER", F(1.0f));
+    }
+}
+
 EXPORT bool luvhub_plugin_init() {
     void* lib = dlopen("libshv_ext.so", RTLD_NOW);
     if (!lib) return false;
     g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
+    realistis_reset();
     return g_call != nullptr;
 }
 
@@ -416,6 +482,7 @@ EXPORT void luvhub_plugin_tick() {
         } else g_ketuk = now;
     }
 
+    realistis_tick();
     ojek(me, now);
     gym(me, now);
     rumah(me, now);
@@ -453,5 +520,6 @@ EXPORT void luvhub_plugin_unload() {
         for (int t = 0; t < JML; t++) for (int i = 0; i < 10; i++) lepas(g_ped[t][i]);
         for (int i = 0; i < ADA_MOBIL; i++) { lepas(g_supir[i]); lepas(g_mobil[i]); }
     }
+    realistis_unload();
     g_call = nullptr;
 }
