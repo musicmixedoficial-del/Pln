@@ -1,9 +1,10 @@
-// Callouts untuk LuvHub - tahap 1: laporan warga, rute, tersangka kabur / melawan
+// Callouts untuk LuvHub - dinas, laporan, stop & cek identitas, backup, angkut, XP
 // Ditulis ulang dari teks UnitedCallouts.so (bukan source asli). Alur & timing = perkiraan.
 #include <dlfcn.h>
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#include <stdio.h>
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
 typedef bool (*CallNative)(const char*, const uint64_t*, int, uint64_t*);
@@ -45,24 +46,60 @@ static void text(const char* s, float x, float y) {
     native("END_TEXT_COMMAND_DISPLAY_TEXT", F(x), F(y), A(0));
 }
 
-enum State { IDLE, OFFER, ENROUTE, SCENE, DONE };
+enum State { IDLE, OFFER, ENROUTE, SCENE, HANDSUP, CHECKED, CUSTODY, TRANSPORT };
 static State g_state = IDLE;
-static int g_timer = 15000, g_last = 0, g_ped = 0, g_blip = 0;
-static bool g_hostile = false, g_surrender = false;
+static bool g_duty = false, g_backupUsed = false;
+static int g_timer = 0, g_last = 0, g_ped = 0, g_blip = 0, g_msgMs = 0, g_boardMs = 0;
+static int g_xp = 0, g_money = 0, g_record = 0, g_drunk = 0, g_cop[2] = {0, 0};
+static bool g_hostile = false;
 static Vec g_spot = {0, 0, 0};
-static const char* g_msg = "";
+static char g_msg[160] = "";
 
-static void clearScene() {
-    if (g_blip) native("REMOVE_BLIP", P(&g_blip));
-    if (g_ped) native("SET_PED_AS_NO_LONGER_NEEDED", P(&g_ped));
-    g_blip = g_ped = 0;
+static const char* NAMES[] = { "Andi Pratama", "Sari Wulandari", "Rudi Hartono" };
+static const char* RECORDS[] = {
+    "Data bersih", "SIM sudah habis masa berlaku", "Menunggak denda tilang",
+    "BEBAS BERSYARAT, wajib lapor", "MELANGGAR bebas bersyarat", "Terlapor kasus penganiayaan" };
+static int g_name = 0;
+static const Vec STATION = {425.1f, -979.5f, 30.7f}, PRISON = {1854.0f, 2586.0f, 45.7f};
+
+static void say(const char* m) { snprintf(g_msg, sizeof(g_msg), "%s", m); g_msgMs = 5000; }
+static void dropBlip() { if (g_blip) native("REMOVE_BLIP", P(&g_blip)); g_blip = 0; }
+static void routeTo(Vec v) {
+    dropBlip();
+    g_blip = native("ADD_BLIP_FOR_COORD", F(v.x), F(v.y), F(v.z));
+    native("SET_BLIP_ROUTE", A(g_blip), A(1));
 }
-
-static void finish(const char* msg) {
-    clearScene();
-    g_msg = msg;
-    g_state = DONE;
-    g_timer = 6000;
+static void dismissCops() {
+    for (int i = 0; i < 2; i++) {
+        if (g_cop[i]) native("SET_PED_AS_NO_LONGER_NEEDED", P(&g_cop[i]));
+        g_cop[i] = 0;
+    }
+}
+static void reset(int wait) {
+    dropBlip();
+    if (g_ped) native("SET_PED_AS_NO_LONGER_NEEDED", P(&g_ped));
+    g_ped = 0;
+    dismissCops();
+    g_backupUsed = false;
+    g_state = IDLE;
+    g_timer = wait;
+}
+static void reward(int xp, int money) {
+    g_xp += xp; g_money += money;
+    snprintf(g_msg, sizeof(g_msg), "Mission complete: +%d XP, $%d. Level %d.", xp, money, 1 + g_xp / 100);
+    g_msgMs = 6000;
+}
+static void randomData() {
+    int r = native("GET_RANDOM_INT_IN_RANGE", A(0), A(600));
+    g_record = r % 6;
+    g_name = (r / 6) % 3;
+    g_drunk = native("GET_RANDOM_INT_IN_RANGE", A(0), A(4)) == 0;
+}
+static void surrender(int me) {
+    native("REMOVE_ALL_PED_WEAPONS", A(g_ped), A(1));
+    native("CLEAR_PED_TASKS_IMMEDIATELY", A(g_ped));
+    native("TASK_HANDS_UP", A(g_ped), A(-1), A(me), A(-1), A(0));
+    g_state = HANDSUP;
 }
 
 static bool spawnSuspect(int me) {
@@ -78,10 +115,10 @@ static bool spawnSuspect(int me) {
 
     native("SET_ENTITY_AS_MISSION_ENTITY", A(g_ped), A(1), A(1));
     native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(g_ped), A(1));
-    if (g_blip) native("REMOVE_BLIP", P(&g_blip));
+    dropBlip();
     g_blip = native("ADD_BLIP_FOR_ENTITY", A(g_ped));
-
-    g_hostile = (native("GET_GAME_TIMER") / 1000) % 2 == 0;
+    randomData();
+    g_hostile = native("GET_RANDOM_INT_IN_RANGE", A(0), A(2)) == 0;
     if (g_hostile) {
         native("GIVE_WEAPON_TO_PED", A(g_ped), A(native("GET_HASH_KEY", S("WEAPON_KNIFE"))), A(1), A(0), A(1));
         native("TASK_COMBAT_PED", A(g_ped), A(me), A(0), A(16));
@@ -91,28 +128,91 @@ static bool spawnSuspect(int me) {
     return true;
 }
 
+static bool backup(int me) {
+    int model = native("GET_HASH_KEY", S("s_m_y_cop_01"));
+    native("REQUEST_MODEL", A(model));
+    if (!native("HAS_MODEL_LOADED", A(model))) return false;
+    int group = native("GET_PLAYER_GROUP", A(native("PLAYER_ID")));
+    for (int i = 0; i < 2; i++) {
+        const uint64_t in[] = { A(me), F(i ? 2.0f : -2.0f), F(-3.0f), F(0.0f) };
+        Vec v = vecNative("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", in, 4);
+        g_cop[i] = native("CREATE_PED", A(6), A(model), F(v.x), F(v.y), F(v.z), F(0.0f), A(0), A(0));
+        if (!g_cop[i]) continue;
+        native("SET_ENTITY_AS_MISSION_ENTITY", A(g_cop[i]), A(1), A(1));
+        native("SET_PED_AS_GROUP_MEMBER", A(g_cop[i]), A(group));
+        native("GIVE_WEAPON_TO_PED", A(g_cop[i]), A(native("GET_HASH_KEY", S("WEAPON_PISTOL"))), A(100), A(0), A(0));
+    }
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(model));
+    return true;
+}
+
+// Bidik warga saat tidak ada laporan = stop orang / pengendara
+static void tryStop(int me) {
+    int ped = 0;
+    if (!native("GET_ENTITY_PLAYER_IS_FREE_AIMING_AT", A(native("PLAYER_ID")), P(&ped))) return;
+    if (!ped || ped == me || !native("IS_ENTITY_A_PED", A(ped)) || native("IS_PED_DEAD_OR_DYING", A(ped), A(1))) return;
+    if (dist2d(posOf(me), posOf(ped)) > 20.0f) return;
+
+    g_ped = ped;
+    native("SET_ENTITY_AS_MISSION_ENTITY", A(g_ped), A(1), A(1));
+    native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", A(g_ped), A(1));
+    g_blip = native("ADD_BLIP_FOR_ENTITY", A(g_ped));
+    randomData();
+    say("Unit is conducting a stop.");
+    if (native("IS_PED_IN_ANY_VEHICLE", A(g_ped), A(0))) {
+        int veh = native("GET_VEHICLE_PED_IS_IN", A(g_ped), A(0));
+        native("TASK_LEAVE_VEHICLE", A(g_ped), A(veh), A(256));
+        g_state = HANDSUP;
+        g_boardMs = 3000;                    // tunggu turun dulu, baru angkat tangan
+    } else surrender(me);
+}
+
 static void tickCallout(int dt) {
     int me = native("PLAYER_PED_ID");
     Vec my = posOf(me);
-    native("DISABLE_CONTROL_ACTION", A(0), A(27), A(1));        // 27 = tombol HP
-    bool press = native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(27));
+    native("DISABLE_CONTROL_ACTION", A(0), A(27), A(1));   // 27 = tombol HP
+    native("DISABLE_CONTROL_ACTION", A(0), A(19), A(1));   // 19 = ganti karakter
+    bool hp = native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(27));
+    bool alt = native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(19));
     if (g_timer > 0) g_timer -= dt;
+    if (g_msgMs > 0) { g_msgMs -= dt; text(g_msg, 0.25f, 0.70f); }
+
+    if (!g_duty) {
+        text("GANTI KARAKTER = MASUK DINAS", 0.36f, 0.82f);
+        if (alt) { g_duty = true; g_timer = 20000; say("Unit patroli masuk dinas. Delapan satu tiga, selamat bertugas."); }
+        return;
+    }
+
+    char info[64];
+    snprintf(info, sizeof(info), "LVL %d  XP %d  $%d", 1 + g_xp / 100, g_xp, g_money);
+    text(info, 0.42f, 0.04f);
+
+    bool hasPed = g_state >= SCENE;
+    if (hasPed && (!native("DOES_ENTITY_EXIST", A(g_ped)) || native("IS_PED_DEAD_OR_DYING", A(g_ped), A(1)))) {
+        say("Tersangka tidak bisa diamankan.");
+        reset(30000);
+        return;
+    }
+    float d = hasPed ? dist2d(my, posOf(g_ped)) : 0.0f;
+    if (hasPed && d > 300.0f) { say("Tersangka lolos."); reset(30000); return; }
+    bool close = d < 2.5f;
 
     switch (g_state) {
     case IDLE:
-        if (g_timer <= 0) { g_state = OFFER; g_timer = 20000; }
+        if (alt) { g_duty = false; reset(0); say("Dispatch: 10-7, off duty."); break; }
+        tryStop(me);
+        if (g_state == IDLE && g_timer <= 0) { g_state = OFFER; g_timer = 20000; }
         break;
 
     case OFFER:
         text("Kepada unit terdekat, ada laporan dari masyarakat. Mohon konfirmasi.", 0.22f, 0.77f);
-        text("TEKAN HP = TERIMA", 0.42f, 0.82f);
-        if (press) {
+        text("HP = TERIMA   GANTI KARAKTER = TOLAK", 0.33f, 0.82f);
+        if (hp) {
             const uint64_t in[] = { A(me), F(0.0f), F(150.0f), F(0.0f) };
             g_spot = vecNative("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", in, 4);
-            g_blip = native("ADD_BLIP_FOR_COORD", F(g_spot.x), F(g_spot.y), F(g_spot.z));
-            native("SET_BLIP_ROUTE", A(g_blip), A(1));
+            routeTo(g_spot);
             g_state = ENROUTE;
-        } else if (g_timer <= 0) { g_state = IDLE; g_timer = 30000; }
+        } else if (alt || g_timer <= 0) reset(30000);
         break;
 
     case ENROUTE:
@@ -121,43 +221,82 @@ static void tickCallout(int dt) {
         if (dist2d(my, g_spot) < 60.0f && spawnSuspect(me)) g_state = SCENE;
         break;
 
-    case SCENE: {
-        if (!native("DOES_ENTITY_EXIST", A(g_ped)) || native("IS_PED_DEAD_OR_DYING", A(g_ped), A(1))) {
-            finish("Tersangka tidak bisa diamankan.");
-            break;
-        }
-        float d = dist2d(my, posOf(g_ped));
-        if (d > 300.0f) { finish("Tersangka lolos."); break; }
+    case SCENE:
+        text(g_hostile ? "Suspect is hostile! Send backup!" : "Subject is running, in pursuit!", 0.35f, 0.77f);
+        if (!g_backupUsed) text("GANTI KARAKTER = BACKUP", 0.39f, 0.82f);
+        if (alt && !g_backupUsed) g_backupUsed = backup(me);
+        if (d < 15.0f && native("IS_PLAYER_FREE_AIMING_AT_ENTITY", A(native("PLAYER_ID")), A(g_ped))) surrender(me);
+        break;
 
-        // Bidik dari dekat = tersangka menyerah
-        if (!g_surrender && d < 15.0f &&
-            native("IS_PLAYER_FREE_AIMING_AT_ENTITY", A(native("PLAYER_ID")), A(g_ped))) {
-            g_surrender = true;
-            native("REMOVE_ALL_PED_WEAPONS", A(g_ped), A(1));
+    case HANDSUP:
+        if (g_boardMs > 0) { g_boardMs -= dt; if (g_boardMs <= 0) surrender(me); break; }
+        text(close ? "HP = CEK KTP / SIM" : "DEKATI TARGET", 0.40f, 0.77f);
+        if (close && hp) {
+            char m[160];
+            snprintf(m, sizeof(m), "ID: %s. Status: %s%s", NAMES[g_name], RECORDS[g_record],
+                     g_drunk ? ", POSITIF ALKOHOL" : "");
+            say(m);
+            g_msgMs = 15000;
+            g_state = CHECKED;
+        }
+        break;
+
+    case CHECKED: {
+        bool arrest = g_drunk || g_record >= 4;
+        bool ticket = !arrest && (g_record == 1 || g_record == 2);
+        text(arrest ? "HP = BORGOL" : ticket ? "HP = TILANG" : "HP = LEPASKAN", 0.43f, 0.77f);
+        if (!arrest) text("GANTI KARAKTER = BORGOL", 0.39f, 0.82f);
+        if (!close) break;
+        if ((arrest && hp) || (!arrest && alt)) {
             native("CLEAR_PED_TASKS_IMMEDIATELY", A(g_ped));
-            native("TASK_HANDS_UP", A(g_ped), A(-1), A(me), A(-1), A(0));
-        }
-
-        if (!g_surrender) {
-            text(g_hostile ? "Mohon bantuan unit tambahan, segera merapat."
-                           : "Yang bersangkutan melarikan diri, unit melakukan pengejaran!", 0.28f, 0.77f);
-        } else if (d < 2.5f) {
-            text("TEKAN HP = BORGOL", 0.41f, 0.77f);
-            if (press) {
-                native("CLEAR_PED_TASKS_IMMEDIATELY", A(g_ped));
-                native("SET_ENABLE_HANDCUFFS", A(g_ped), A(1));
-                finish("Tersangka diborgol. Situasi aman terkendali, unit kembali patroli.");
-            }
-        } else {
-            text("DEKATI TERSANGKA", 0.42f, 0.77f);
+            native("SET_ENABLE_HANDCUFFS", A(g_ped), A(1));
+            native("TASK_FOLLOW_TO_OFFSET_OF_ENTITY", A(g_ped), A(me), F(0.0f), F(-1.0f), F(0.0f),
+                   F(2.0f), A(-1), F(1.5f), A(1));
+            say("Tersangka diborgol.");
+            g_state = CUSTODY;
+        } else if (hp) {
+            if (ticket) reward(25, 100); else say("Stop completed, subject released.");
+            native("CLEAR_PED_TASKS", A(g_ped));
+            reset(30000);
         }
         break;
     }
 
-    case DONE:
-        text(g_msg, 0.24f, 0.77f);
-        if (g_timer <= 0) { g_surrender = false; g_state = IDLE; g_timer = 30000; }
+    case CUSTODY: {
+        int veh = native("GET_VEHICLE_PED_IS_IN", A(me), A(1));   // mobil terakhir
+        if (g_boardMs > 0) {
+            g_boardMs -= dt;
+            if (native("IS_PED_IN_ANY_VEHICLE", A(g_ped), A(0)) || g_boardMs <= 0) {
+                if (!native("IS_PED_IN_ANY_VEHICLE", A(g_ped), A(0)))
+                    native("SET_PED_INTO_VEHICLE", A(g_ped), A(veh), A(2));
+                g_boardMs = 0;
+                routeTo(g_record >= 4 ? PRISON : STATION);
+                g_state = TRANSPORT;
+            }
+            break;
+        }
+        bool near = veh && dist2d(my, posOf(veh)) < 8.0f;
+        text(near ? "HP = MASUKKAN KE MOBIL" : "Dekatkan mobilmu dulu (mobil terakhir yang kamu naiki).",
+             0.28f, 0.77f);
+        if (near && hp) {
+            native("TASK_ENTER_VEHICLE", A(g_ped), A(veh), A(8000), A(2), F(1.0f), A(1), A(0));
+            g_boardMs = 8000;
+        }
         break;
+    }
+
+    case TRANSPORT: {
+        Vec goal = g_record >= 4 ? PRISON : STATION;
+        text(g_record >= 4 ? "Unit menuju lembaga pemasyarakatan membawa tersangka."
+                           : "Unit kami menuju kantor polisi membawa tersangka.", 0.28f, 0.77f);
+        if (dist2d(my, goal) < 15.0f && native("IS_PED_IN_ANY_VEHICLE", A(g_ped), A(0))) {
+            native("DELETE_PED", P(&g_ped));
+            g_ped = 0;
+            reward(g_record >= 4 ? 100 : 60, g_record >= 4 ? 500 : 250);
+            reset(30000);
+        }
+        break;
+    }
     }
 }
 
@@ -166,9 +305,9 @@ EXPORT bool luvhub_plugin_init() {
     if (!lib) return false;
     g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
     g_state = IDLE;
-    g_timer = 15000;
-    g_last = g_ped = g_blip = 0;
-    g_surrender = false;
+    g_duty = g_backupUsed = false;
+    g_timer = g_last = g_ped = g_blip = g_msgMs = g_boardMs = g_xp = g_money = 0;
+    g_cop[0] = g_cop[1] = 0;
     return g_call != nullptr;
 }
 
@@ -182,6 +321,6 @@ EXPORT void luvhub_plugin_tick() {
 }
 
 EXPORT void luvhub_plugin_unload() {
-    clearScene();
+    reset(0);
     g_call = nullptr;
 }
