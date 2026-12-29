@@ -59,15 +59,26 @@ static void isiWarga(int me, int now) {
             g_ped[i] = 0;
         }
         if (g_ped[i]) continue;
+        // Tukang (0) cuma muncul di proyek, pas pemain lagi di dekatnya
+        static const float PROYEK[3] = { -97.0f, -1014.0f, 27.3f };  // ganti kalau mau pindah
+        if (i == 0) {
+            float aku[3];
+            if (!posisi(me, 0, 0, aku)) continue;
+            float dx = aku[0] - PROYEK[0], dy = aku[1] - PROYEK[1];
+            if (dx * dx + dy * dy > 100.0f * 100.0f) continue;
+        }
         int model = native("GET_HASH_KEY", S(WARGA[i].model));
         native("REQUEST_MODEL", A(model));
         if (!(native("HAS_MODEL_LOADED", A(model)) & 0xff)) continue;
         float p[3];
         // pasangan (3 dan 4) ditaruh sebelahan
+        if (i == 0) memcpy(p, PROYEK, sizeof(p));
+        else {
         if (!posisi(me, i >= 3 ? 25.0f : 18.0f + i * 6, i >= 3 ? 6.0f + (i - 3) : -8.0f + i * 5, p)) continue;
         uint64_t aman[3] = {0};
         if (native("GET_SAFE_COORD_FOR_PED", F(p[0]), F(p[1]), F(p[2]), A(1), (uint64_t)(uintptr_t)aman, A(16)) & 0xff)
             for (int k = 0; k < 3; k++) memcpy(&p[k], &aman[k], 4);
+        }
         g_ped[i] = native("CREATE_PED", A(4), A(model), F(p[0]), F(p[1]), F(p[2]), F(i == 3 ? 270.0f : 90.0f), A(0), A(0));
         native("SET_MODEL_AS_NO_LONGER_NEEDED", A(model));
         if (g_ped[i]) native("TASK_START_SCENARIO_IN_PLACE", A(g_ped[i]), S(WARGA[i].kegiatan), A(0), A(1));
