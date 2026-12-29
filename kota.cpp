@@ -79,6 +79,10 @@ static const Tempat TEMPAT[] = {
         { "a_m_y_musclbeac_01", "WORLD_HUMAN_MUSCLE_FREE_WEIGHTS", 3, 2 },
         { "a_m_y_musclbeac_02", "WORLD_HUMAN_PUSH_UPS", -3, 2 },
         { "a_f_y_fitness_01", "WORLD_HUMAN_SIT_UPS", 4, -3 } } },
+    { 34.0f, -1350.0f, 29.3f, 3, {     // warung kaki lima: abang + pembeli nongkrong
+        { "a_m_m_eastsa_01", "WORLD_HUMAN_STAND_IMPATIENT", 0, 0 },
+        { "a_m_y_genstreet_01", "WORLD_HUMAN_SMOKING", 2, -2 },
+        { "a_m_m_eastsa_02", "WORLD_HUMAN_DRINKING", -2, -2 } } },
 };
 static const int JML = sizeof(TEMPAT) / sizeof(TEMPAT[0]);
 static int g_ped[JML][10] = {{0}};
@@ -135,7 +139,7 @@ static void isiWarga(int me) {
 
 // Tambah mobil berjalan di jalan sekitar (termasuk tol), satu per detik
 static void isiMobil(int me, int now) {
-    static const char* MOBIL[] = { "blista", "sultan", "baller", "premier", "bison", "asea" };
+    static const char* MOBIL[] = { "faggio2", "faggio2", "pcj", "faggio2", "sanchez", "asea" };
     float aku[3];
     if (!posisi(me, 0, 0, aku)) return;
     for (int i = 0; i < ADA_MOBIL; i++) {
@@ -232,21 +236,22 @@ static void seragam(int me, bool pakai) {
     }
 }
 
-// Tahan tombol HP (27) 4 detik = mulai / berhenti ngojek
+// Di atas motor, pencet ganti karakter (19) 3x = mulai / berhenti ngojek
 static void ojek(int me, int now) {
     static const float TUJUAN[4][3] = { { 26, -1347, 29.5f }, { -1388, -586, 30.2f }, { -97, -1014, 27.3f }, { 137, -1708, 29.3f } };
-    static int mulai = 0;
-    static bool sudah = false;
-    if (native("IS_CONTROL_PRESSED", A(0), A(27)) & 0xff) {
-        if (!mulai) mulai = now;
-        if (!sudah && now - mulai >= 4000) {
-            sudah = true;
-            g_ojek = !g_ojek;
-            native("DESTROY_MOBILE_PHONE");
-            if (!g_ojek) selesaiOjek();
-            seragam(me, g_ojek);
+    static int hitung = 0, terakhir = 0;
+    if ((native("IS_CONTROL_JUST_PRESSED", A(0), A(19)) & 0xff) || (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(19)) & 0xff)) {
+        hitung = (now - terakhir < 1500) ? hitung + 1 : 1;
+        terakhir = now;
+        if (hitung >= 3) {
+            hitung = 0;
+            if (g_ojek || (native("IS_PED_ON_ANY_BIKE", A(me)) & 0xff)) {
+                g_ojek = !g_ojek;
+                if (!g_ojek) selesaiOjek();
+                seragam(me, g_ojek);
+            }
         }
-    } else { mulai = 0; sudah = false; }
+    }
     if (!g_ojek) return;
 
     char info[64];
@@ -291,6 +296,20 @@ static void ojek(int me, int now) {
     }
 }
 
+static int g_gerobak = 0;
+
+static void warung(int me) {
+    static const float W[3] = { 34.0f, -1352.0f, 29.3f };
+    float aku[3];
+    if (!posisi(me, 0, 0, aku) || jarak2(aku, W[0], W[1]) > 100.0f * 100.0f) return;
+    if (g_gerobak && (native("DOES_ENTITY_EXIST", A(g_gerobak)) & 0xff)) return;
+    int model = muat("prop_hotdogstand_01");
+    if (!model) return;
+    g_gerobak = native("CREATE_OBJECT", A(model), F(W[0]), F(W[1]), F(W[2]), A(0), A(0), A(0));
+    if (g_gerobak) native("PLACE_OBJECT_ON_GROUND_PROPERLY", A(g_gerobak));
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(model));
+}
+
 EXPORT bool luvhub_plugin_init() {
     void* lib = dlopen("libshv_ext.so", RTLD_NOW);
     if (!lib) return false;
@@ -303,7 +322,7 @@ EXPORT void luvhub_plugin_tick() {
     int me = native("PLAYER_PED_ID"), pl = native("PLAYER_ID");
     int now = native("GET_GAME_TIMER");
     static int cek = 0;
-    if (now - cek > 1000) { cek = now; isiWarga(me); isiMobil(me, now); pasangTanda(); }
+    if (now - cek > 1000) { cek = now; isiWarga(me); isiMobil(me, now); pasangTanda(); warung(me); }
 
     // Jongkok (36) 2x cepat = pakai / lepas samaran
     if (native("IS_CONTROL_JUST_PRESSED", A(0), A(36)) & 0xff) {
@@ -356,6 +375,7 @@ EXPORT void luvhub_plugin_tick() {
 
 EXPORT void luvhub_plugin_unload() {
     if (g_call) {
+        if (g_gerobak) { native("DELETE_OBJECT", (uint64_t)(uintptr_t)&g_gerobak); g_gerobak = 0; }
         seragam(native("PLAYER_PED_ID"), false);
         selesaiOjek();
         g_ojek = false;
