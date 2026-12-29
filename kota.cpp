@@ -186,12 +186,13 @@ static void setBintang(int pl, int n) {
     native("SET_PLAYER_WANTED_LEVEL_NOW", A(pl), A(0));
 }
 
-static int g_tanda[2] = {0};
+static int g_tanda[5] = {0};
 
 static void pasangTanda() {
-    static const float T[2][3] = { { -1201.0f, -1568.0f, 4.6f }, { 137.0f, -1708.0f, 29.3f } };  // gym, barber
-    static const int IKON[2] = { 311, 71 };  // barbel, gunting
-    for (int i = 0; i < 2; i++) {
+    static const float T[5][3] = { { -1201.0f, -1568.0f, 4.6f }, { 137.0f, -1708.0f, 29.3f },  // gym, barber
+        { -48.0f, -1757.0f, 29.4f }, { 265.0f, -1261.0f, 29.3f }, { -724.0f, -935.0f, 19.2f } };  // pom bensin
+    static const int IKON[5] = { 311, 71, 361, 361, 361 };  // barbel, gunting, bensin
+    for (int i = 0; i < 5; i++) {
         if (g_tanda[i] && (native("DOES_BLIP_EXIST", A(g_tanda[i])) & 0xff)) continue;
         g_tanda[i] = native("ADD_BLIP_FOR_COORD", F(T[i][0]), F(T[i][1]), F(T[i][2]));
         if (!g_tanda[i]) continue;
@@ -204,6 +205,7 @@ static bool g_ojek = false, g_diantar = false;
 static int g_tamu = 0, g_blip = 0, g_tujuan = 0, g_duit = 0;
 
 static void hapusBlip() {
+    if (g_blip) native("SET_BLIP_ROUTE", A(g_blip), A(0));
     if (g_blip) native("REMOVE_BLIP", (uint64_t)(uintptr_t)&g_blip);
     g_blip = 0;
 }
@@ -289,7 +291,7 @@ static void ojek(int me, int now) {
             g_blip = native("ADD_BLIP_FOR_COORD", F(TUJUAN[g_tujuan][0]), F(TUJUAN[g_tujuan][1]), F(TUJUAN[g_tujuan][2]));
             native("SET_BLIP_ROUTE", A(g_blip), A(1));
         }
-    } else if (motor && jarak2(aku, TUJUAN[g_tujuan][0], TUJUAN[g_tujuan][1]) < 12.0f * 12.0f) {
+    } else if (motor && jarak2(aku, TUJUAN[g_tujuan][0], TUJUAN[g_tujuan][1]) < 20.0f * 20.0f) {
         native("TASK_LEAVE_VEHICLE", A(g_tamu), A(motor), A(0));
         g_duit += 50;
         selesaiOjek();
@@ -308,6 +310,76 @@ static void warung(int me) {
     g_gerobak = native("CREATE_OBJECT", A(model), F(W[0]), F(W[1]), F(W[2]), A(0), A(0), A(0));
     if (g_gerobak) native("PLACE_OBJECT_ON_GROUND_PROPERLY", A(g_gerobak));
     native("SET_MODEL_AS_NO_LONGER_NEEDED", A(model));
+}
+
+static void gym(int me, int now) {
+    static int mulai = 0, ke = 0;
+    static bool sudah = false;
+    float aku[3];
+    if (!(native("IS_CONTROL_PRESSED", A(0), A(25)) & 0xff)) { mulai = 0; sudah = false; return; }
+    if (!mulai) mulai = now;
+    if (sudah || now - mulai < 2000 || !posisi(me, 0, 0, aku) || jarak2(aku, -1201.0f, -1568.0f) > 15.0f * 15.0f) return;
+    sudah = true;
+    static const char* LATIHAN[] = { "WORLD_HUMAN_MUSCLE_FREE_WEIGHTS", "WORLD_HUMAN_PUSH_UPS", "WORLD_HUMAN_SIT_UPS" };
+    native("CLEAR_PED_TASKS", A(me));
+    if (ke < 3) native("TASK_START_SCENARIO_IN_PLACE", A(me), S(LATIHAN[ke]), A(0), A(1));
+    ke = (ke + 1) % 4;  // keempat kalinya = berhenti
+}
+
+static int g_rumah = 0;
+
+// Jalan kaki, tangan kosong, tahan bidik (25) 2 detik di luar gym = bangun / bongkar rumah
+static void rumah(int me, int now) {
+    static int mulai = 0;
+    static bool sudah = false;
+    if (!(native("IS_CONTROL_PRESSED", A(0), A(25)) & 0xff)) { mulai = 0; sudah = false; return; }
+    if (!mulai) mulai = now;
+    if (sudah || now - mulai < 2000 || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
+    float aku[3];
+    if ((native("IS_PED_ARMED", A(me), A(7)) & 0xff) || !posisi(me, 0, 0, aku)) return;
+    if (jarak2(aku, -1201.0f, -1568.0f) <= 15.0f * 15.0f) return;  // di gym: buat latihan
+    int model = muat("prop_portacabin01");
+    if (!g_rumah && !model) return;  // tunggu model ke-load
+    sudah = true;
+    if (g_rumah) { native("DELETE_OBJECT", (uint64_t)(uintptr_t)&g_rumah); g_rumah = 0; return; }
+    float p[3];
+    if (!posisi(me, 8.0f, 0.0f, p)) return;
+    g_rumah = native("CREATE_OBJECT", A(model), F(p[0]), F(p[1]), F(p[2]), A(0), A(0), A(0));
+    if (g_rumah) {
+        native("PLACE_OBJECT_ON_GROUND_PROPERLY", A(g_rumah));
+        native("FREEZE_ENTITY_POSITION", A(g_rumah), A(1));
+    }
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(model));
+}
+
+// Bensin kendaraan yang lagi dipakai; isi otomatis kalau berhenti di pom
+static void bensin(int me, int now) {
+    static const float POM[3][2] = { { -48, -1757 }, { 265, -1261 }, { -724, -935 } };
+    static int mobil = 0, lalu = 0;
+    static float isi = 100.0f;
+    int dt = lalu ? now - lalu : 0;
+    lalu = now;
+    if (!(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
+    int v = native("GET_VEHICLE_PED_IS_IN", A(me), A(0));
+    if (v != mobil) { mobil = v; isi = 60.0f; }  // kendaraan baru: 60%
+    int mentah = native("GET_ENTITY_SPEED", A(v));
+    float laju; memcpy(&laju, &mentah, 4);
+    float aku[3];
+    if (!posisi(me, 0, 0, aku)) return;
+    bool dipom = false;
+    for (int i = 0; i < 3; i++) if (jarak2(aku, POM[i][0], POM[i][1]) < 15.0f * 15.0f) dipom = true;
+    if (dt > 0 && dt < 1000) {
+        if (dipom && laju < 1.0f) isi += dt * 0.01f;        // penuh sekitar 10 detik
+        else if (laju > 1.0f) isi -= dt * 0.0002f;          // habis sekitar 8 menit jalan
+    }
+    if (isi > 100.0f) isi = 100.0f;
+    if (isi <= 0.0f) {
+        isi = 0.0f;
+        native("SET_VEHICLE_ENGINE_ON", A(v), A(0), A(1), A(1));
+    } else if (dipom && laju < 1.0f) native("SET_VEHICLE_ENGINE_ON", A(v), A(1), A(1), A(0));
+    char info[32];
+    snprintf(info, sizeof(info), "BENSIN %d%%", (int)isi);
+    teks(info, 0.86f, 0.24f, 255, 210, 60);
 }
 
 EXPORT bool luvhub_plugin_init() {
@@ -330,13 +402,7 @@ EXPORT void luvhub_plugin_tick() {
             g_ketuk = 0;
             float aku[3] = {0};
             posisi(me, 0, 0, aku);
-            if (jarak2(aku, -1201.0f, -1568.0f) < 15.0f * 15.0f) {  // gym: ganti gerakan
-                static const char* LATIHAN[] = { "WORLD_HUMAN_MUSCLE_FREE_WEIGHTS", "WORLD_HUMAN_PUSH_UPS", "WORLD_HUMAN_SIT_UPS" };
-                static int ke = 0;
-                native("CLEAR_PED_TASKS", A(me));
-                if (ke < 3) native("TASK_START_SCENARIO_IN_PLACE", A(me), S(LATIHAN[ke]), A(0), A(1));
-                ke = (ke + 1) % 4;  // ketukan ke-4 = berhenti
-            } else if (jarak2(aku, 137.0f, -1708.0f) < 15.0f * 15.0f) {  // barber: ganti rambut
+            if (jarak2(aku, 137.0f, -1708.0f) < 15.0f * 15.0f) {  // barber: ganti rambut
                 int jumlah = native("GET_NUMBER_OF_PED_DRAWABLE_VARIATIONS", A(me), A(2));
                 if (jumlah > 0) {
                     int baru = (native("GET_PED_DRAWABLE_VARIATION", A(me), A(2)) + 1) % jumlah;
@@ -351,6 +417,9 @@ EXPORT void luvhub_plugin_tick() {
     }
 
     ojek(me, now);
+    gym(me, now);
+    rumah(me, now);
+    bensin(me, now);
 
     int bintang = native("GET_PLAYER_WANTED_LEVEL", A(pl));
     // Berantem di deket polisi = minimal bintang 2 (polisi langsung nembak)
@@ -375,11 +444,12 @@ EXPORT void luvhub_plugin_tick() {
 
 EXPORT void luvhub_plugin_unload() {
     if (g_call) {
+        if (g_rumah) { native("DELETE_OBJECT", (uint64_t)(uintptr_t)&g_rumah); g_rumah = 0; }
         if (g_gerobak) { native("DELETE_OBJECT", (uint64_t)(uintptr_t)&g_gerobak); g_gerobak = 0; }
         seragam(native("PLAYER_PED_ID"), false);
         selesaiOjek();
         g_ojek = false;
-        for (int i = 0; i < 2; i++) if (g_tanda[i]) { native("REMOVE_BLIP", (uint64_t)(uintptr_t)&g_tanda[i]); g_tanda[i] = 0; }
+        for (int i = 0; i < 5; i++) if (g_tanda[i]) { native("REMOVE_BLIP", (uint64_t)(uintptr_t)&g_tanda[i]); g_tanda[i] = 0; }
         for (int t = 0; t < JML; t++) for (int i = 0; i < 10; i++) lepas(g_ped[t][i]);
         for (int i = 0; i < ADA_MOBIL; i++) { lepas(g_supir[i]); lepas(g_mobil[i]); }
     }
