@@ -47,12 +47,12 @@ static void nos(int me) {
 
 // Badan tegak, tangan di samping. Miringnya diatur pas terbang
 static void pose(int me, bool ngebut) {
-    const char* dict = ngebut ? "swimming@scuba" : "amb@world_human_stand_impatient@male@no_sign@base";
-    const char* klip = ngebut ? "dive_glide" : "base";
+    const char* dict = ngebut ? "swimming@scuba" : "move_m@generic";
+    const char* klip = ngebut ? "dive_glide" : "idle";
     native("REQUEST_ANIM_DICT", S(dict));
     if (!(native("HAS_ANIM_DICT_LOADED", S(dict)) & 0xff)) return;
     if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(dict), S(klip), A(3)) & 0xff))
-        native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(8.0f), F(-8.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
+        native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(3.0f), F(-3.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
     g_pose = true;
 }
 
@@ -103,11 +103,78 @@ static float analog(int c) {
 static void matikan(int me) {
     g_on = false;
     g_mendarat = false;
+    native("SET_PED_CAN_RAGDOLL", A(me), A(1));
     for (int& h : g_api) { if (h) native("STOP_PARTICLE_FX_LOOPED", A(h), A(0)); h = 0; }
     if (g_pose) native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     g_pose = false;
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(1));
     native("GIVE_WEAPON_TO_PED", A(me), A(native("GET_HASH_KEY", S("GADGET_PARACHUTE"))), A(1), A(0), A(0));
+}
+
+// ===== Kekuatan: animasi diambil dari MK47.ini =====
+struct Senjata { const char* nama; const char* dict; const char* klip; const char* peluru; int jeda, damage, tulang[2]; };
+static const Senjata SENJATA[] = {
+    { "Repulsor", "anim@mp_player_intincarsurrenderstd@ps@", "idle_a_fp", "WEAPON_RAYPISTOL", 250, 100, { 18905, 57005 } },
+    { "Uni Beam", "timetable@tracy@ig_9_11@", "base_jimmy", "WEAPON_RAILGUN", 120, 500, { 24818, 0 } },
+    { "Missile", "missexile2switch", "ig_4_switch_trev_to_franklin_loop_fra", "WEAPON_RPG", 600, 200, { 45509, 40269 } },
+};
+static int g_pilih = 0, g_tembak = 0, g_tangan = 0;
+static const Senjata* g_anim = nullptr;  // animasi nembak yang lagi jalan
+
+static bool vektor(const char* nama, const uint64_t* in, int n, float* v) {
+    uint64_t out[8] = {0};
+    if (!g_call(nama, in, n, out)) return false;
+    for (int i = 0; i < 3; i++) memcpy(&v[i], &out[i], 4);
+    return true;
+}
+
+static void stopTembak(int me) {
+    if (g_anim) native("STOP_ANIM_TASK", A(me), S(g_anim->dict), S(g_anim->klip), F(3.0f));
+    g_anim = nullptr;
+}
+
+// Tahan tombol serang = nembak, tombol lihat belakang = ganti senjata
+static void kekuatan(int me, int now) {
+    for (int c : {24, 25, 26, 140, 141, 142, 257}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(26)) & 0xff) {
+        stopTembak(me);
+        g_pilih = (g_pilih + 1) % 3;
+        native("BEGIN_TEXT_COMMAND_THEFEED_POST", S("STRING"));
+        native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", S(SENJATA[g_pilih].nama));
+        native("END_TEXT_COMMAND_THEFEED_POST_TICKER", A(0), A(0));
+    }
+    const Senjata& w = SENJATA[g_pilih];
+    int hash = native("GET_HASH_KEY", S(w.peluru));
+    native("REQUEST_ANIM_DICT", S(w.dict));
+    native("REQUEST_WEAPON_ASSET", A(hash), A(31), A(0));
+    if (!(native("IS_DISABLED_CONTROL_PRESSED", A(0), A(24)) & 0xff)) { stopTembak(me); return; }
+    if (!(native("HAS_ANIM_DICT_LOADED", S(w.dict)) & 0xff) || !(native("HAS_WEAPON_ASSET_LOADED", A(hash)) & 0xff)) return;
+
+    // flag 49 = badan atas doang, jadi pose terbang tetep jalan
+    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(w.dict), S(w.klip), A(3)) & 0xff))
+        native("TASK_PLAY_ANIM", A(me), S(w.dict), S(w.klip), F(8.0f), F(-4.0f), A(-1), A(49), F(0.0f), A(0), A(0), A(0));
+    if (!g_anim) g_tembak = now + 300;  // tunggu tangan keangkat
+    g_anim = &w;
+    if (now < g_tembak) return;
+    g_tembak = now + w.jeda;
+
+    float cam[3], rot[3], asal[3];
+    const uint64_t urut[] = { A(2) };
+    if (!vektor("GET_GAMEPLAY_CAM_COORD", urut, 0, cam) || !vektor("GET_GAMEPLAY_CAM_ROT", urut, 1, rot)) return;
+    float p = rot[0] * 0.0174533f, y = rot[2] * 0.0174533f;
+    float tujuan[3] = { cam[0] - sinf(y) * cosf(p) * 200.0f, cam[1] + cosf(y) * cosf(p) * 200.0f, cam[2] + sinf(p) * 200.0f };
+
+    int tulang = w.tulang[w.tulang[1] ? (g_tangan ^= 1) : 0];
+    const uint64_t in[] = { A(me), A(tulang), F(0.0f), F(0.0f), F(0.0f) };
+    if (!vektor("GET_PED_BONE_COORDS", in, 5, asal)) return;
+    // maju dikit biar gak nembak badan sendiri
+    float d[3] = { tujuan[0] - asal[0], tujuan[1] - asal[1], tujuan[2] - asal[2] };
+    float pj = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (pj < 1.0f) return;
+    for (int i = 0; i < 3; i++) asal[i] += d[i] / pj * 0.6f;
+
+    native("SHOOT_SINGLE_BULLET_BETWEEN_COORDS", F(asal[0]), F(asal[1]), F(asal[2]), F(tujuan[0]), F(tujuan[1]), F(tujuan[2]),
+           A(w.damage), A(1), A(hash), A(me), A(1), A(0), F(-1.0f));
 }
 
 EXPORT bool luvhub_plugin_init() {
@@ -116,6 +183,8 @@ EXPORT bool luvhub_plugin_init() {
     g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
     g_on = g_suit = false;
     g_berubah = g_lepas = 0;
+    g_anim = nullptr;
+    g_pilih = g_tembak = 0;
     return g_call != nullptr;
 }
 
@@ -161,14 +230,20 @@ EXPORT void luvhub_plugin_tick() {
         native("SET_ENTITY_INVINCIBLE", A(me), A(1));
         native("SET_EXPLOSIVE_AMMO_THIS_FRAME", A(pl));
         native("SET_EXPLOSIVE_MELEE_THIS_FRAME", A(pl));
-    }
+        if (!g_berubah && !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) kekuatan(me, now);
+    } else stopTembak(me);
     if (!g_on || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
 
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(0));
     for (int c : {21, 22}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
 
     nos(me);
-    pose(me, -analog(31) > 0.4f);
+    // ambang masuk 0.5, keluar 0.25, biar pose gak kedip-kedip
+    static bool ngebut = false;
+    float dorong = -analog(31);
+    ngebut = ngebut ? dorong > 0.25f : dorong > 0.5f;
+    native("SET_PED_CAN_RAGDOLL", A(me), A(0));  // biar animasi gak keputus
+    pose(me, ngebut);
 
     // Mendarat: abis lompat 2x, atau tahan lari pas udah deket tanah
     const uint64_t siapa[] = { A(me) };
@@ -203,15 +278,18 @@ EXPORT void luvhub_plugin_tick() {
     // Diem = tegak. Ngebut = badan rebah, kepala di depan (ikut naik/nukik kamera)
     static float miring = 0;
     float laju = maju / 35.0f;
+    static float guling = 0;  // badan ikut miring pas belok
+    guling += ((ngebut ? analog(30) * 25.0f : 0.0f) - guling) * 0.08f;
     // dive_glide udah posisi rebah, jadi cukup ikut miring kamera
-    float target = laju > 0.4f ? pitch / 0.0174533f : 0.0f;
+    float target = ngebut ? pitch / 0.0174533f : laju * -12.0f;  // pelan: condong dikit
     miring += (target - miring) * 0.12f;  // pelan-pelan biar halus
-    native("SET_ENTITY_ROTATION", A(me), F(miring), F(0.0f), F(yaw / 0.0174533f), A(2), A(1));
+    native("SET_ENTITY_ROTATION", A(me), F(miring), F(guling), F(yaw / 0.0174533f), A(2), A(1));
 }
 
 EXPORT void luvhub_plugin_unload() {
     if (g_call) {
         int me = native("PLAYER_PED_ID");
+        stopTembak(me);
         if (g_on) matikan(me);
         if (g_suit) native("SET_ENTITY_INVINCIBLE", A(me), A(0));
     }
