@@ -30,6 +30,7 @@ static int g_ketuk = 0;
 static int g_api[12] = {0};  // tiga lapis api per titik, gantian
 static int g_ekor[4] = {0, 0, 0, 0};  // semburan + jejak di kaki
 static bool g_pose = false, g_mendarat = false;
+static float g_sisaTurun = 0;  // meter yang masih harus diturunin
 static int g_sampai = 0;
 static bool g_turun = false;  // klik lari = turun, klik lagi = rem
 static bool g_boost = false;  // lagi ngebut
@@ -702,10 +703,11 @@ EXPORT void luvhub_plugin_tick() {
     const bool naikTahan = tahanSejak && now - tahanSejak > 600;
     if (naikTahan) g_sampai = 0;
     // Klik lari = lepas terbang 0,9 detik (turun sekitar 4 m)
-    if (g_on && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff)) g_sampai = now + 900;
-    g_turun = now < g_sampai;
+    if (g_on && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff)) g_sisaTurun = 4.0f;
+    if (naikTahan) g_sisaTurun = 0;
+    g_turun = g_sisaTurun > 0;
     if (g_turun) g_mendarat = false;
-    tulis("V11", 0.02f, 0.94f, 0.35f);
+    tulis("V12", 0.02f, 0.94f, 0.35f);
 
     if (tinggi < 2.0f && g_mendarat) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
@@ -720,9 +722,24 @@ EXPORT void luvhub_plugin_tick() {
         return;
     }
 
-    // Lagi turun: gravitasi dinyalain bentar, abis itu otomatis terbang lagi
+    // Lagi turun: posisi digeser pelan-pelan, total pas 4 meter. Gak pake gravitasi
+    static int jamTurun = 0;
+    int dt = now - jamTurun;
+    jamTurun = now;
     if (g_turun) {
-        native("SET_ENTITY_HAS_GRAVITY", A(me), A(1));
+        if (dt < 0 || dt > 50) dt = 16;
+        float d = dt * 0.008f;  // 8 meter per detik
+        if (d > g_sisaTurun) d = g_sisaTurun;
+        float p[3], t[3];
+        if (posisi(me, p)) {
+            const float bawah[3] = { p[0], p[1], p[2] - d - 1.5f };
+            if (kena(me, p, bawah, t)) g_sisaTurun = 0;  // udah mepet lantai / atap
+            else {
+                native("SET_ENTITY_COORDS_NO_OFFSET", A(me), F(p[0]), F(p[1]), F(p[2] - d), A(0), A(0), A(0));
+                g_sisaTurun -= d;
+            }
+        } else g_sisaTurun = 0;
+        native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
         return;
     }
 
