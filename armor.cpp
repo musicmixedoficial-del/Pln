@@ -30,6 +30,7 @@ static int g_ketuk = 0;
 static int g_api[8] = {0};  // dua lapis api per titik, gantian
 static int g_ekor[4] = {0, 0, 0, 0};  // semburan + jejak di kaki
 static bool g_pose = false, g_mendarat = false;
+static int g_sampai = 0;
 static bool g_turun = false;  // klik lari = turun, klik lagi = rem
 static bool g_boost = false;  // lagi ngebut
 static bool g_suit = false;  // lagi pake armor (g_on = lagi terbang)
@@ -185,6 +186,7 @@ static void matikan(int me) {
     g_mendarat = false;
     g_boost = false;
     g_turun = false;
+    g_sampai = 0;
     native("ANIMPOSTFX_STOP", S("RaceTurbo"));  // jangan sampe blur nyangkut
     native("SET_PED_CAN_RAGDOLL", A(me), A(1));
     matiApi();
@@ -599,9 +601,14 @@ EXPORT void luvhub_plugin_tick() {
     if (g_suit && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(22)) & 0xff)) {
         if (g_ketuk && now - g_ketuk < 600) {
             g_ketuk = 0;
+            g_sampai = 0;
             if (g_on) g_mendarat = true;  // turun dulu, baru mati
             else if (!g_lepas) { mainkan(me, JONGKOK, "base", 600); g_lepas = now + 600; }  // ancang-ancang
         } else g_ketuk = now;
+    }
+    if (g_ketuk && now - g_ketuk >= 600) {
+        g_ketuk = 0;
+        if (g_on && analog(22) < 0.5f) g_sampai = now + 600;  // 1x lompat = turun dikit
     }
     if (g_lepas && now >= g_lepas) {
         g_lepas = 0;
@@ -689,18 +696,15 @@ EXPORT void luvhub_plugin_tick() {
     // api nyala cuma pas di udara, atau lagi mau lepas landas
     nos(me);  // selama terbang api nyala terus, diem atau pelan juga
     // Lari = saklar turun. Lompat juga ngerem
-    // Satu klik lari = turun 0,6 detik (sekitar 5 meter), terus melayang lagi
-    static int sampai = 0;
-    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff) sampai = now + 600;
-    g_turun = now < sampai;
-    if (analog(22) > 0.5f) { g_turun = false; sampai = 0; }
-    // Angka bantuan buat nyari masalah: berapa kali tombol lari/lompat kebaca, dan lagi mendarat atau nggak
-    static int nLari = 0, nLompat = 0;
-    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff) nLari++;
-    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(22)) & 0xff) nLompat++;
-    char info[64];
-    snprintf(info, sizeof(info), "LARI %d  LOMPAT %d  TURUN %d  DARAT %d", nLari, nLompat, (int)g_turun, (int)g_mendarat);
-    tulis(info, 0.02f, 0.94f, 0.35f);
+    // Tahan lompat (lebih dari 0,6 detik) = naik
+    static int tahanSejak = 0;
+    if (analog(22) <= 0.5f) tahanSejak = 0;
+    else if (!tahanSejak) tahanSejak = now;
+    const bool naikTahan = tahanSejak && now - tahanSejak > 600;
+    if (naikTahan) g_sampai = 0;
+    g_turun = now < g_sampai;
+    if (g_turun) g_mendarat = false;
+    tulis("V8", 0.02f, 0.94f, 0.35f);
 
     if (tinggi < 2.0f && g_mendarat) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
@@ -726,7 +730,7 @@ EXPORT void luvhub_plugin_tick() {
     yaw *= 0.0174533f;
 
     float maju = -analog(31) * (g_boost ? 70.0f : 45.0f);
-    float naik = analog(22) * 15.0f - (g_turun ? 10.0f : 0.0f);  // tahan lompat = naik, klik lari = turun dikit
+    float naik = (naikTahan ? 15.0f : 0.0f) - (g_turun ? 10.0f : 0.0f);  // tahan lompat = naik, 1x lompat = turun dikit
     // nengok bawah = tetep terbang datar. turun cuma pake tombol lari
     if (pitch < 0.0f) pitch = 0.0f;
     const float mau[3] = { -sinf(yaw) * cosf(pitch) * maju, cosf(yaw) * cosf(pitch) * maju, sinf(pitch) * maju + naik };
