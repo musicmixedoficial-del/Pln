@@ -45,14 +45,48 @@ static void nos(int me) {
     }
 }
 
-// Badan tegak, tangan di samping. Miringnya diatur pas terbang
-static void pose(int me, bool ngebut) {
-    const char* dict = ngebut ? "swimming@scuba" : "move_m@generic";
-    const char* klip = ngebut ? "dive_glide" : "idle";
-    native("REQUEST_ANIM_DICT", S(dict));
-    if (!(native("HAS_ANIM_DICT_LOADED", S(dict)) & 0xff)) return;
-    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(dict), S(klip), A(3)) & 0xff))
-        native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(3.0f), F(-3.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
+// Pose terbang, nama animasi sama kayak SuitOperator.cs
+enum Gaya { DIAM, NAIK, MAJU, NGEBUT, MUNDUR, TURUN };
+struct Lapis { const char* dict; const char* klip; };
+static const Lapis BADAN[] = {  // seluruh badan (flag 1)
+    { "skydive@parachute@", "chute_idle" },
+    { "amb@world_human_yoga@male@base", "base" },
+    { "skydive@parachute@first_person", "chute_idle_alt_lookleft" },
+    { "missfam5_yoga", "c5_pose" },
+    { "skydive@parachute@", "chute_landing" },
+    { "missfam5_yoga", "c5_pose" },
+};
+static const Lapis TANGAN[] = {  // badan atas (flag 49)
+    { "move_m@wading", "idle_intro" },
+    { "amb@world_human_seat_steps@female@hands_by_sides@idle_b", "idle_d" },
+    { "move_m@wading", "idle_intro" },
+    { "swimming@scuba", "dive_glide" },
+    { "anim@mp_player_intuppersurrender", "idle_a_fp" },
+    { "missfra1mcs_2_crew_react", "handsup_standing_base" },
+};
+static int g_gaya = -1;
+static bool g_nembak = false;  // tangan lagi dipake nembak
+
+static void main_lapis(int me, const Lapis& l, int flag) {
+    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(l.dict), S(l.klip), A(3)) & 0xff))
+        native("TASK_PLAY_ANIM", A(me), S(l.dict), S(l.klip), F(3.0f), F(-3.0f), A(-1), A(flag), F(0.0f), A(0), A(0), A(0));
+}
+
+static void pose(int me, int gaya) {
+    native("REQUEST_ANIM_DICT", S(BADAN[gaya].dict));
+    native("REQUEST_ANIM_DICT", S(TANGAN[gaya].dict));
+    if (!(native("HAS_ANIM_DICT_LOADED", S(BADAN[gaya].dict)) & 0xff) || !(native("HAS_ANIM_DICT_LOADED", S(TANGAN[gaya].dict)) & 0xff)) return;
+    if (g_gaya >= 0 && g_gaya != gaya) {
+        native("STOP_ANIM_TASK", A(me), S(BADAN[g_gaya].dict), S(BADAN[g_gaya].klip), F(3.0f));
+        native("STOP_ANIM_TASK", A(me), S(TANGAN[g_gaya].dict), S(TANGAN[g_gaya].klip), F(3.0f));
+    }
+    g_gaya = gaya;
+    main_lapis(me, BADAN[gaya], 1);
+    if (!g_nembak) main_lapis(me, TANGAN[gaya], 49);
+    if (gaya == NGEBUT) {  // dive_glide ditahan diem
+        native("SET_ENTITY_ANIM_CURRENT_TIME", A(me), S("swimming@scuba"), S("dive_glide"), F(1.0f));
+        native("SET_ENTITY_ANIM_SPEED", A(me), S("swimming@scuba"), S("dive_glide"), F(0.0f));
+    }
     g_pose = true;
 }
 
@@ -84,6 +118,7 @@ static void skin() {
 // Animasi bawaan game: berubah (pamer otot) dan jongkok ala superhero
 static const char* BERUBAH = "anim@mp_player_intupperkarate_chops";  // dari MK47.ini
 static const char* JONGKOK = "amb@medic@standing@kneel@base";
+static const char* BANGUN = "get_up@directional@movement@from_knees@action";
 static int g_berubah = 0, g_lepas = 0;  // waktu selesai animasi
 
 static void mainkan(int me, const char* dict, const char* nama, int lama) {
@@ -107,6 +142,7 @@ static void matikan(int me) {
     for (int& h : g_api) { if (h) native("STOP_PARTICLE_FX_LOOPED", A(h), A(0)); h = 0; }
     if (g_pose) native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     g_pose = false;
+    g_gaya = -1;
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(1));
     native("GIVE_WEAPON_TO_PED", A(me), A(native("GET_HASH_KEY", S("GADGET_PARACHUTE"))), A(1), A(0), A(0));
 }
@@ -114,8 +150,8 @@ static void matikan(int me) {
 // ===== Kekuatan: animasi diambil dari MK47.ini =====
 struct Senjata { const char* nama; const char* dict; const char* klip; const char* peluru; int jeda, damage, tulang[2]; };
 static const Senjata SENJATA[] = {
-    { "Repulsor", "anim@mp_player_intincarsurrenderstd@ps@", "idle_a_fp", "WEAPON_RAYPISTOL", 250, 100, { 18905, 57005 } },
-    { "Uni Beam", "timetable@tracy@ig_9_11@", "base_jimmy", "WEAPON_RAILGUN", 120, 500, { 24818, 0 } },
+    { "Repulsor", "anim@mp_player_intincarsurrenderstd@ps@", "idle_a_fp", "WEAPON_RAYPISTOL", 250, 200, { 18905, 57005 } },
+    { "Uni Beam", "timetable@tracy@ig_9_11@", "base_jimmy", "WEAPON_RAILGUN", 120, 300, { 24818, 0 } },
     { "Missile", "missexile2switch", "ig_4_switch_trev_to_franklin_loop_fra", "WEAPON_RPG", 600, 200, { 45509, 40269 } },
 };
 static int g_pilih = 0, g_tembak = 0, g_tangan = 0;
@@ -205,11 +241,15 @@ EXPORT void luvhub_plugin_tick() {
     }
     native("REQUEST_ANIM_DICT", S(BERUBAH));
     native("REQUEST_ANIM_DICT", S(JONGKOK));
+    native("REQUEST_ANIM_DICT", S(BANGUN));
     // Abis animasi baru ganti skin
     if (g_berubah && now >= g_berubah) {
         g_berubah = 0;
         g_suit = !g_suit;
-        if (!g_suit) native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+        if (!g_suit) {
+            native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+            native("RESET_PED_MOVEMENT_CLIPSET", A(me), F(0.25f));
+        }
     }
     if (g_suit && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(22)) & 0xff)) {
         if (g_ketuk && now - g_ketuk < 600) {
@@ -230,6 +270,10 @@ EXPORT void luvhub_plugin_tick() {
         native("SET_ENTITY_INVINCIBLE", A(me), A(1));
         native("SET_EXPLOSIVE_AMMO_THIS_FRAME", A(pl));
         native("SET_EXPLOSIVE_MELEE_THIS_FRAME", A(pl));
+        // gaya jalan armor, dari paket EndGame
+        native("REQUEST_ANIM_SET", S("move_m@muscle@a"));
+        if (native("HAS_ANIM_SET_LOADED", S("move_m@muscle@a")) & 0xff)
+            native("SET_PED_MOVEMENT_CLIPSET", A(me), S("move_m@muscle@a"), F(0.25f));
         if (!g_berubah && !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) kekuatan(me, now);
     } else stopTembak(me);
     if (!g_on || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
@@ -243,7 +287,13 @@ EXPORT void luvhub_plugin_tick() {
     float dorong = -analog(31);
     ngebut = ngebut ? dorong > 0.25f : dorong > 0.5f;
     native("SET_PED_CAN_RAGDOLL", A(me), A(0));  // biar animasi gak keputus
-    pose(me, ngebut);
+    int gaya = DIAM;
+    if (g_mendarat) gaya = TURUN;
+    else if (ngebut) gaya = dorong > 0.9f ? NGEBUT : MAJU;
+    else if (dorong < -0.25f) gaya = MUNDUR;
+    else if (analog(22) > 0.5f) gaya = NAIK;
+    g_nembak = g_anim != nullptr;
+    pose(me, gaya);
 
     // Mendarat: abis lompat 2x, atau tahan lari pas udah deket tanah
     const uint64_t siapa[] = { A(me) };
@@ -253,7 +303,7 @@ EXPORT void luvhub_plugin_tick() {
     if (tinggi < 2.0f && (g_mendarat || analog(21) > 0.5f)) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
         matikan(me);
-        mainkan(me, JONGKOK, "base", 1200);  // mendarat ala superhero
+        mainkan(me, BANGUN, "getup_r_0", 1200);  // mendarat terus bangkit
         return;
     }
     if (g_mendarat) {
@@ -291,7 +341,10 @@ EXPORT void luvhub_plugin_unload() {
         int me = native("PLAYER_PED_ID");
         stopTembak(me);
         if (g_on) matikan(me);
-        if (g_suit) native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+        if (g_suit) {
+            native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+            native("RESET_PED_MOVEMENT_CLIPSET", A(me), F(0.25f));
+        }
     }
     g_call = nullptr;
 }
