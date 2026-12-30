@@ -689,11 +689,12 @@ EXPORT void luvhub_plugin_tick() {
     // api nyala cuma pas di udara, atau lagi mau lepas landas
     nos(me);  // selama terbang api nyala terus, diem atau pelan juga
     // Lari = saklar turun. Lompat juga ngerem
-    static int diklik = 0;
-    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff) { g_turun = !g_turun; diklik = now; }
-    // tombol "nempel": klik kedua kebaca sebagai dilepas (lama abis klik pertama) = rem
-    if ((native("IS_DISABLED_CONTROL_JUST_RELEASED", A(0), A(21)) & 0xff) && now - diklik > 600) g_turun = false;
-    if (analog(22) > 0.5f) g_turun = false;
+    // Satu klik lari = turun 0,6 detik (sekitar 5 meter), terus melayang lagi
+    static int sampai = 0;
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff) sampai = now + 600;
+    g_turun = now < sampai;
+    if (analog(22) > 0.5f) { g_turun = false; sampai = 0; }
+    tulis("ARMOR BARU", 0.02f, 0.94f, 0.3f);  // penanda build ini yang kepasang
     if (g_turun && tinggi < 3.5f) g_mendarat = true;  // udah deket tanah = mendarat
 
     if (tinggi < 2.0f && g_mendarat) {
@@ -720,7 +721,7 @@ EXPORT void luvhub_plugin_tick() {
     yaw *= 0.0174533f;
 
     float maju = -analog(31) * (g_boost ? 70.0f : 45.0f);
-    float naik = analog(22) * 15.0f - (g_turun ? 15.0f : 0.0f);  // tahan lompat = naik, klik lari = turun
+    float naik = analog(22) * 15.0f - (g_turun ? 10.0f : 0.0f);  // tahan lompat = naik, klik lari = turun dikit
     // nengok bawah = tetep terbang datar. turun cuma pake tombol lari
     if (pitch < 0.0f) pitch = 0.0f;
     const float mau[3] = { -sinf(yaw) * cosf(pitch) * maju, cosf(yaw) * cosf(pitch) * maju, sinf(pitch) * maju + naik };
