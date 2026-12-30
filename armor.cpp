@@ -46,12 +46,13 @@ static void nos(int me) {
 }
 
 // Badan tegak, tangan di samping. Miringnya diatur pas terbang
-static void pose(int me) {
-    const char* dict = "amb@world_human_stand_impatient@male@no_sign@base";
+static void pose(int me, bool ngebut) {
+    const char* dict = ngebut ? "swimming@scuba" : "amb@world_human_stand_impatient@male@no_sign@base";
+    const char* klip = ngebut ? "dive_glide" : "base";
     native("REQUEST_ANIM_DICT", S(dict));
     if (!(native("HAS_ANIM_DICT_LOADED", S(dict)) & 0xff)) return;
-    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(dict), S("base"), A(3)) & 0xff))
-        native("TASK_PLAY_ANIM", A(me), S(dict), S("base"), F(8.0f), F(-8.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
+    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(dict), S(klip), A(3)) & 0xff))
+        native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(8.0f), F(-8.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
     g_pose = true;
 }
 
@@ -81,7 +82,7 @@ static void skin() {
 }
 
 // Animasi bawaan game: berubah (pamer otot) dan jongkok ala superhero
-static const char* BERUBAH = "amb@world_human_muscle_flex@arms_in_front@idle_a";
+static const char* BERUBAH = "anim@mp_player_intupperkarate_chops";  // dari MK47.ini
 static const char* JONGKOK = "amb@medic@standing@kneel@base";
 static int g_berubah = 0, g_lepas = 0;  // waktu selesai animasi
 
@@ -129,7 +130,7 @@ EXPORT void luvhub_plugin_tick() {
     if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(27)) & 0xff) {
         if (!g_berubah) {
             if (g_on) matikan(me);
-            mainkan(me, BERUBAH, "idle_a", 1200);
+            mainkan(me, BERUBAH, "enter_fp", 1200);
             g_berubah = now + 1200;
         }
     }
@@ -167,7 +168,7 @@ EXPORT void luvhub_plugin_tick() {
     for (int c : {21, 22}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
 
     nos(me);
-    pose(me);
+    pose(me, -analog(31) > 0.4f);
 
     // Mendarat: abis lompat 2x, atau tahan lari pas udah deket tanah
     const uint64_t siapa[] = { A(me) };
@@ -202,7 +203,8 @@ EXPORT void luvhub_plugin_tick() {
     // Diem = tegak. Ngebut = badan rebah, kepala di depan (ikut naik/nukik kamera)
     static float miring = 0;
     float laju = maju / 35.0f;
-    float target = laju > 0.1f ? (-80.0f + pitch / 0.0174533f) * laju : 0.0f;
+    // dive_glide udah posisi rebah, jadi cukup ikut miring kamera
+    float target = laju > 0.4f ? pitch / 0.0174533f : 0.0f;
     miring += (target - miring) * 0.12f;  // pelan-pelan biar halus
     native("SET_ENTITY_ROTATION", A(me), F(miring), F(0.0f), F(yaw / 0.0174533f), A(2), A(1));
 }
