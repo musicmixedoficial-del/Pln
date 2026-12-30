@@ -701,7 +701,6 @@ EXPORT void luvhub_plugin_tick() {
     char info[64];
     snprintf(info, sizeof(info), "LARI %d  LOMPAT %d  TURUN %d  DARAT %d", nLari, nLompat, (int)g_turun, (int)g_mendarat);
     tulis(info, 0.02f, 0.94f, 0.35f);
-    if (g_turun && tinggi < 3.5f) g_mendarat = true;  // udah deket tanah = mendarat
 
     if (tinggi < 2.0f && g_mendarat) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
