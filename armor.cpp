@@ -694,7 +694,13 @@ EXPORT void luvhub_plugin_tick() {
     if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff) sampai = now + 600;
     g_turun = now < sampai;
     if (analog(22) > 0.5f) { g_turun = false; sampai = 0; }
-    tulis("ARMOR BARU", 0.02f, 0.94f, 0.3f);  // penanda build ini yang kepasang
+    // Angka bantuan buat nyari masalah: berapa kali tombol lari/lompat kebaca, dan lagi mendarat atau nggak
+    static int nLari = 0, nLompat = 0;
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff) nLari++;
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(22)) & 0xff) nLompat++;
+    char info[64];
+    snprintf(info, sizeof(info), "LARI %d  LOMPAT %d  TURUN %d  DARAT %d", nLari, nLompat, (int)g_turun, (int)g_mendarat);
+    tulis(info, 0.02f, 0.94f, 0.35f);
     if (g_turun && tinggi < 3.5f) g_mendarat = true;  // udah deket tanah = mendarat
 
     if (tinggi < 2.0f && g_mendarat) {
