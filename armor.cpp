@@ -30,6 +30,7 @@ static int g_ketuk = 0;
 static int g_api[4] = {0, 0, 0, 0};
 static int g_ekor[4] = {0, 0, 0, 0};  // semburan + jejak di kaki
 static bool g_pose = false, g_mendarat = false;
+static bool g_turun = false;  // klik lari = turun, klik lagi = rem
 static bool g_boost = false;  // lagi ngebut
 static bool g_suit = false;  // lagi pake armor (g_on = lagi terbang)
 
@@ -51,6 +52,13 @@ static void nos(int me) {
     if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
     const int tulang[4] = { 14201, 52301, 18905, 57005 };  // kaki kiri, kanan, tangan kiri, kanan
     ekor(me);  // asap tipis di kaki
+    // efek api bisa abis sendiri pas ngebut, jadi dinyalain ulang tiap 0,45 detik
+    static int segar = 0;
+    int skrg = native("GET_GAME_TIMER");
+    if (skrg - segar > 450) {
+        segar = skrg;
+        for (int& h : g_api) { if (h) native("STOP_PARTICLE_FX_LOOPED", A(h), A(0)); h = 0; }
+    }
     for (int i = 0; i < 4; i++) {
         if (g_api[i] && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_api[i])) & 0xff)) {
             native("SET_PARTICLE_FX_LOOPED_EVOLUTION", A(g_api[i]), S("throttle"), F(1.0f), A(0));
@@ -174,6 +182,7 @@ static void matikan(int me) {
     g_on = false;
     g_mendarat = false;
     g_boost = false;
+    g_turun = false;
     native("ANIMPOSTFX_STOP", S("RaceTurbo"));  // jangan sampe blur nyangkut
     native("SET_PED_CAN_RAGDOLL", A(me), A(1));
     matiApi();
@@ -676,8 +685,12 @@ EXPORT void luvhub_plugin_tick() {
     float tinggi = 100.0f;
     if (g_call("GET_ENTITY_HEIGHT_ABOVE_GROUND", siapa, 1, hasil)) memcpy(&tinggi, &hasil[0], 4);
     // api nyala cuma pas di udara, atau lagi mau lepas landas
-    if (tinggi > 1.15f || analog(22) > 0.5f) nos(me);
-    else matiApi();
+    nos(me);  // selama terbang api nyala terus, diem atau pelan juga
+    // Lari = saklar turun. Lompat juga ngerem
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff) g_turun = !g_turun;
+    if (analog(22) > 0.5f) g_turun = false;
+    if (g_turun && tinggi < 3.5f) g_mendarat = true;  // udah deket tanah = mendarat
+
     if (tinggi < 2.0f && g_mendarat) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
         matikan(me);
@@ -702,7 +715,7 @@ EXPORT void luvhub_plugin_tick() {
     yaw *= 0.0174533f;
 
     float maju = -analog(31) * (g_boost ? 70.0f : 45.0f);
-    float naik = (analog(22) - analog(21)) * 15.0f;  // tahan lompat = naik, lari = turun
+    float naik = analog(22) * 15.0f - (g_turun ? 15.0f : 0.0f);  // tahan lompat = naik, klik lari = turun
     // nengok bawah = tetep terbang datar. turun cuma pake tombol lari
     if (pitch < 0.0f) pitch = 0.0f;
     const float mau[3] = { -sinf(yaw) * cosf(pitch) * maju, cosf(yaw) * cosf(pitch) * maju, sinf(pitch) * maju + naik };
@@ -710,7 +723,7 @@ EXPORT void luvhub_plugin_tick() {
     static int terakhir = 0;
     if (now - terakhir > 200) v[0] = v[1] = v[2] = 0;  // baru mulai terbang
     terakhir = now;
-    for (int i = 0; i < 3; i++) v[i] += (mau[i] - v[i]) * 0.08f;  // makin kecil makin licin
+    for (int i = 0; i < 3; i++) v[i] += (mau[i] - v[i]) * (i == 2 && mau[2] == 0.0f ? 0.3f : 0.08f);  // rem turun lebih pakem  // makin kecil makin licin
     // jarak ke apa pun di bawah (atap juga, bukan cuma tanah)
     float pos[3] = {0, 0, 0}, titik[3];
     if (posisi(me, pos)) {
