@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <dlfcn.h>
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
@@ -157,6 +158,13 @@ static void suara(const char* nama, const char* set) {
     native("PLAY_SOUND_FRONTEND", A(-1), S(nama), S(set), A(1));
 }
 
+static void kebalMati(int me) {
+    native("SET_PLAYER_INVINCIBLE", A(native("PLAYER_ID")), A(0));
+    native("SET_ENTITY_PROOFS", A(me), A(0), A(0), A(0), A(0), A(0), A(0), A(0), A(0));
+    native("SET_PED_CAN_RAGDOLL", A(me), A(1));
+    native("SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT", A(me), A(1));
+}
+
 static void matiApi() {
     for (int& h : g_api) { if (h) native("STOP_PARTICLE_FX_LOOPED", A(h), A(0)); h = 0; }
     for (int& h : g_ekor) { if (h) native("STOP_PARTICLE_FX_LOOPED", A(h), A(0)); h = 0; }
@@ -173,7 +181,6 @@ static void matikan(int me) {
     g_pose = false;
     g_gaya = -1;
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(1));
-    native("GIVE_WEAPON_TO_PED", A(me), A(native("GET_HASH_KEY", S("GADGET_PARACHUTE"))), A(1), A(0), A(0));
 }
 
 // ===== Kekuatan: animasi diambil dari MK47.ini =====
@@ -212,6 +219,7 @@ static void stopTembak(int me) {
 
 // Sinar repulsor: digambar tiap frame selama g_sinar belum lewat
 static int g_sinar = 0, g_sinarTulang = 0;
+static int g_tebal = 2;
 static bool g_merah = false;  // true = laser
 static float g_ujung[3];
 
@@ -228,10 +236,10 @@ static void sinar(int me, int now) {
     const uint64_t in[] = { A(me), A(g_sinarTulang), F(0.0f), F(0.0f), F(0.0f) };
     if (!vektor("GET_PED_BONE_COORDS", in, 5, a)) return;
     // inti putih + pinggiran biru biar keliatan tebel
-    for (int i = -2; i <= 2; i++) {
+    for (int i = -g_tebal; i <= g_tebal; i++) {
         float g = i * 0.012f;
-        int merah = i == 0 ? 255 : 90;
-        int hijau = g_merah ? (i == 0 ? 160 : 20) : 220, biru = g_merah ? (i == 0 ? 120 : 0) : 255;
+        int merah = abs(i) <= g_tebal / 3 ? 255 : 40;  // inti putih, luar biru
+        int hijau = g_merah ? (i == 0 ? 160 : 20) : (merah == 255 ? 255 : 150), biru = g_merah ? (i == 0 ? 120 : 0) : 255;
         if (g_merah) merah = 255;
         native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + g), F(g_ujung[0]), F(g_ujung[1]), F(g_ujung[2] + g), A(merah), A(hijau), A(biru), A(230));
         native("DRAW_LINE", F(a[0] + g), F(a[1]), F(a[2]), F(g_ujung[0] + g), F(g_ujung[1]), F(g_ujung[2]), A(merah), A(hijau), A(biru), A(230));
@@ -284,6 +292,21 @@ static int cariOrang(int me, float radius, int kecuali) {
     return hasil;
 }
 
+static int cariMobil(int me, const float* a) {
+    uint64_t daftar[34] = {16};
+    int n = native("GET_PED_NEARBY_VEHICLES", A(me), (uint64_t)(uintptr_t)daftar);
+    float b[3], terdekat = 7.0f;  // titik tengah mobil gede bisa jauh
+    int hasil = 0;
+    for (int i = 0; i < n && i < 16; i++) {
+        int m = (int)daftar[i + 1];
+        if (!m || !posisi(m, b)) continue;
+        float j = sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]));
+        if (j < terdekat) { terdekat = j; hasil = m; }
+    }
+    if (!hasil) hasil = native("GET_CLOSEST_VEHICLE", F(a[0]), F(a[1]), F(a[2]), F(7.0f), A(0), A(127));
+    return hasil;
+}
+
 // true = lagi mode tinju, repulsor jangan jalan
 static bool tinju(int me, int now) {
     native("REQUEST_ANIM_DICT", S(TINJU));
@@ -295,11 +318,14 @@ static bool tinju(int me, int now) {
         g_kenaPada = 0;
         if (posisi(me, a) && posisi(g_sasaran, b)) {
             float dx = b[0] - a[0], dy = b[1] - a[1], j = sqrtf(dx * dx + dy * dy);
-            if (j > 0.1f && j < 3.5f) {
-                native("SET_PED_TO_RAGDOLL", A(g_sasaran), A(2000), A(2000), A(0), A(0), A(0), A(0));
-                native("APPLY_FORCE_TO_ENTITY", A(g_sasaran), A(1), F(dx / j * 30.0f), F(dy / j * 30.0f), F(10.0f),
-                       F(0.0f), F(0.0f), F(0.0f), A(0), A(0), A(1), A(1), A(0), A(1));
-                native("APPLY_DAMAGE_TO_PED", A(g_sasaran), A(60), A(1), A(0));
+            bool mobil = native("IS_ENTITY_A_VEHICLE", A(g_sasaran)) & 0xff;
+            if (j > 0.1f && j < (mobil ? 6.0f : 3.5f)) {
+                if (!mobil) {
+                    native("SET_PED_TO_RAGDOLL", A(g_sasaran), A(3000), A(3000), A(0), A(0), A(0), A(0));
+                    native("APPLY_DAMAGE_TO_PED", A(g_sasaran), A(100), A(1), A(0));
+                }
+                float kuat = mobil ? 40.0f : 45.0f;  // super punch
+                native("SET_ENTITY_VELOCITY", A(g_sasaran), F(dx / j * kuat), F(dy / j * kuat), F(mobil ? 8.0f : 12.0f));
                 native("SHAKE_GAMEPLAY_CAM", S("SMALL_EXPLOSION_SHAKE"), F(0.15f));
             }
         }
@@ -308,6 +334,11 @@ static bool tinju(int me, int now) {
 
     if (!tahan && !g_kenaPada) g_sasaran = 0;
     int ped = g_sasaran ? g_sasaran : cariOrang(me, 3.0f, 0);
+    if (!ped && !g_kenaPada && tahan) {  // gak ada orang: hajar mobil
+        int m = posisi(me, a) ? cariMobil(me, a) : 0;
+        if (m && posisi(m, b) && posisi(me, a) &&
+            sqrtf((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])) < 5.0f) ped = m;
+    }
     if (!ped || !posisi(me, a) || !posisi(ped, b)) return false;
     if (!tahan) return g_kenaPada != 0;
 
@@ -315,7 +346,7 @@ static bool tinju(int me, int now) {
     if (g_kenaPada || j < 0.1f) return true;
     g_sasaran = ped;
     native("SET_ENTITY_HEADING", A(me), F(atan2f(-dx, dy) / 0.0174533f));
-    if (j > 1.8f) {  // nyamperin
+    if (j > (native("IS_ENTITY_A_VEHICLE", A(ped)) & 0xff ? 4.5f : 1.8f)) {  // nyamperin
         native("SET_ENTITY_VELOCITY", A(me), F(dx / j * 12.0f), F(dy / j * 12.0f), F(0.0f));
         return true;
     }
@@ -361,7 +392,7 @@ static bool angkat(int me) {
 
     int dekat = 0;
     if (!g_mobil && !g_on) {
-        dekat = native("GET_CLOSEST_VEHICLE", F(a[0]), F(a[1]), F(a[2]), F(4.0f), A(0), A(70));
+        dekat = cariMobil(me, a);
         if (!dekat) return false;
     }
     if (!g_mobil && !dekat) return false;
@@ -437,8 +468,9 @@ static void kekuatan(int me, int now) {
     native("SHOOT_SINGLE_BULLET_BETWEEN_COORDS", F(asal[0]), F(asal[1]), F(asal[2]), F(tujuan[0]), F(tujuan[1]), F(tujuan[2]),
            A(w.damage), A(1), A(hash), A(me), A(1), A(0), F(-1.0f));
 
-    if (g_pilih <= 1) {  // repulsor & laser punya sinar
-        g_merah = g_pilih == 1;
+    if (g_pilih <= 2) {  // repulsor, uni beam, laser punya sinar
+        g_merah = g_pilih == 2;
+        g_tebal = g_pilih == 1 ? 6 : 2;  // uni beam paling gede
         g_sinar = now + 120;
         g_sinarTulang = tulang;
         memcpy(g_ujung, tujuan, sizeof(g_ujung));  // sinar berhenti di target
@@ -546,8 +578,11 @@ EXPORT void luvhub_plugin_tick() {
         g_suit = !g_suit;
         if (!g_suit) {
             native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+            kebalMati(me);
             native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(native("PLAYER_ID")), F(1.0f));
             native("RESET_PED_MOVEMENT_CLIPSET", A(me), F(0.25f));
+            native("DISABLE_PED_PAIN_AUDIO", A(me), A(0));
+            native("GIVE_WEAPON_TO_PED", A(me), A(native("GET_HASH_KEY", S("GADGET_PARACHUTE"))), A(1), A(0), A(0));
         }
     }
     if (g_suit && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(22)) & 0xff)) {
@@ -583,6 +618,23 @@ EXPORT void luvhub_plugin_tick() {
         }
         if (!g_berubah && !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) kekuatan(me, now);
         hud(me);
+        // god mode: peluru, api, ledakan, tabrakan, pukulan, air
+        native("SET_PLAYER_INVINCIBLE", A(pl), A(1));
+        native("SET_ENTITY_PROOFS", A(me), A(1), A(1), A(1), A(1), A(1), A(1), A(1), A(1));
+        native("SET_PED_CAN_RAGDOLL", A(me), A(0));
+        native("SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT", A(me), A(0));
+        // kalau game mulai nganggep jatuh, langsung melayang
+        if (!g_on && !g_lepas && !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) &&
+            (native("IS_PED_FALLING", A(me)) & 0xff) && angka("GET_ENTITY_HEIGHT_ABOVE_GROUND", me) > 3.0f) {
+            native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
+            g_on = true;
+            g_mendarat = false;
+        }
+        // gak ada teriak & parasut selama pake armor
+        native("DISABLE_PED_PAIN_AUDIO", A(me), A(1));
+        native("REMOVE_WEAPON_FROM_PED", A(me), A(native("GET_HASH_KEY", S("GADGET_PARACHUTE"))));
+        if ((native("IS_PED_IN_PARACHUTE_FREE_FALL", A(me)) & 0xff) || native("GET_PED_PARACHUTE_STATE", A(me)) > 0)
+            native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     } else { stopTembak(me); lepasMobil(me, 0.0f); }
     if (!g_on || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
 
@@ -624,7 +676,7 @@ EXPORT void luvhub_plugin_tick() {
     float tinggi = 100.0f;
     if (g_call("GET_ENTITY_HEIGHT_ABOVE_GROUND", siapa, 1, hasil)) memcpy(&tinggi, &hasil[0], 4);
     // api nyala cuma pas di udara, atau lagi mau lepas landas
-    if (tinggi > 1.5f || analog(22) > 0.5f) nos(me);
+    if (tinggi > 1.15f || analog(22) > 0.5f) nos(me);
     else matiApi();
     if (tinggi < 2.0f && (g_mendarat || analog(21) > 0.5f)) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
@@ -685,6 +737,7 @@ EXPORT void luvhub_plugin_unload() {
         if (g_on) matikan(me);
         if (g_suit) {
             native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+            kebalMati(me);
             native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(native("PLAYER_ID")), F(1.0f));
             native("RESET_PED_MOVEMENT_CLIPSET", A(me), F(0.25f));
         }
