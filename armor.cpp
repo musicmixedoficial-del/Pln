@@ -54,6 +54,9 @@ static void nos(int me) {
     if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
     const int tulang[4] = { 14201, 52301, 18905, 57005 };  // kaki kiri, kanan, tangan kiri, kanan
     ekor(me);  // asap tipis di kaki
+    // api jet nitro (oranye-kuning), efek semburan jadi gak bisa padam kayak api biasa
+    native("REQUEST_NAMED_PTFX_ASSET", S("veh_xs_vehicle_mods"));
+    if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("veh_xs_vehicle_mods")) & 0xff)) return;
     // Efek api bisa abis sendiri. Dua lapis disegerin gantian, jadi selalu ada yang nyala
     static int segar = 0, lapis = 0;
     int skrg = native("GET_GAME_TIMER");
@@ -70,8 +73,8 @@ static void nos(int me) {
             native("SET_PARTICLE_FX_LOOPED_SCALE", A(g_api[j]), F(i < 2 ? (g_boost ? 0.45f : 0.25f) : (g_boost ? 0.2f : 0.12f)));
             continue;
         }
-        native("USE_PARTICLE_FX_ASSET", S("core"));
-        g_api[j] = native("START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE", S("ent_sht_flame"), A(me), F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(90.0f), F(0.0f),
+        native("USE_PARTICLE_FX_ASSET", S("veh_xs_vehicle_mods"));
+        g_api[j] = native("START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE", S("veh_nitrous"), A(me), F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(90.0f), F(0.0f),
                           A(native("GET_PED_BONE_INDEX", A(me), A(tulang[i]))), F(i < 2 ? (g_boost ? 0.45f : 0.25f) : (g_boost ? 0.2f : 0.12f)), A(0), A(0), A(0));  // ukuran NOS (kaki : tangan)
     }
 }
@@ -204,6 +207,7 @@ static const Senjata SENJATA[] = {
     { "Uni Beam", "timetable@tracy@ig_9_11@", "base_jimmy", "WEAPON_RAILGUN", 120, 300, { 24818, 0 } },
     { "Laser", "anim@mp_player_intincarsurrenderstd@ps@", "idle_a_fp", "WEAPON_RAYPISTOL", 100, 60, { 57005, 0 } },
     { "Missile", "missexile2switch", "ig_4_switch_trev_to_franklin_loop_fra", "WEAPON_RPG", 600, 200, { 45509, 40269 } },
+    { "Magnet", "anim@mp_player_intcelebrationmale@air_synth", "air_synth", "WEAPON_RAYPISTOL", 0, 0, { 57005, 0 } },
 };
 static int g_pilih = 0, g_tembak = 0, g_tangan = 0;
 static const Senjata* g_anim = nullptr;  // animasi nembak yang lagi jalan
@@ -431,18 +435,69 @@ static bool angkat(int me) {
     return true;
 }
 
+// ===== Magnet: tahan serang = tarik kendaraan, arahin kamera = gerakin / hantam, lepas = jatuh =====
+static int g_magnet = 0, g_jedaHantam = 0;
+static float g_lajuMagnet = 0;
+
+static void magnet(int me, int now) {
+    const Senjata& w = SENJATA[4];
+    native("REQUEST_ANIM_DICT", S(w.dict));
+    if (!(native("IS_DISABLED_CONTROL_PRESSED", A(0), A(24)) & 0xff)) { g_magnet = 0; stopTembak(me); return; }
+
+    float cam[3], rot[3];
+    const uint64_t urut[] = { A(2) };
+    if (!vektor("GET_GAMEPLAY_CAM_COORD", urut, 0, cam) || !vektor("GET_GAMEPLAY_CAM_ROT", urut, 1, rot)) return;
+    float p = rot[0] * 0.0174533f, y = rot[2] * 0.0174533f;
+    const float arah[3] = { -sinf(y) * cosf(p), cosf(y) * cosf(p), sinf(p) };
+
+    if (g_magnet && !(native("DOES_ENTITY_EXIST", A(g_magnet)) & 0xff)) g_magnet = 0;
+    if (!g_magnet) {  // cari kendaraan di titik bidik
+        float jauh[3], titik[3];
+        for (int i = 0; i < 3; i++) jauh[i] = cam[i] + arah[i] * 120.0f;
+        if (kena(me, cam, jauh, titik)) g_magnet = cariMobil(me, titik);
+        if (!g_magnet) return;
+        g_lajuMagnet = 0;
+        suara("Hit_1", "LONG_PLAYER_SWITCH_SOUNDS");
+    }
+
+    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(w.dict), S(w.klip), A(3)) & 0xff))
+        native("TASK_PLAY_ANIM", A(me), S(w.dict), S(w.klip), F(8.0f), F(-4.0f), A(-1), A(49), F(0.0f), A(0), A(0), A(0));
+    g_anim = &w;
+
+    float aku[3], benda[3];
+    if (!posisi(me, aku) || !posisi(g_magnet, benda)) return;
+
+    // nabrak kenceng = hantaman
+    if (g_lajuMagnet > 18.0f && now >= g_jedaHantam && (native("HAS_ENTITY_COLLIDED_WITH_ANYTHING", A(g_magnet)) & 0xff)) {
+        g_jedaHantam = now + 500;
+        ptfx("ent_amb_stoner_landing", benda, 5.0f);
+        native("SHAKE_GAMEPLAY_CAM", S("LARGE_EXPLOSION_SHAKE"), F(0.25f));
+    }
+
+    // benda ditahan 12 m di depan badan, ngikutin arah kamera
+    float v[3];
+    for (int i = 0; i < 3; i++) v[i] = (aku[i] + arah[i] * 12.0f - benda[i]) * 6.0f;
+    float laju = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (laju > 60.0f) { for (int i = 0; i < 3; i++) v[i] *= 60.0f / laju; laju = 60.0f; }
+    g_lajuMagnet = laju;
+    native("SET_ENTITY_VELOCITY", A(g_magnet), F(v[0]), F(v[1]), F(v[2]));
+    native("DRAW_LINE", F(aku[0]), F(aku[1]), F(aku[2] + 0.3f), F(benda[0]), F(benda[1]), F(benda[2]), A(90), A(200), A(255), A(220));
+}
+
 // Tahan tombol serang = nembak, tombol bidik = ganti senjata
 static void kekuatan(int me, int now) {
     sinar(me, now);
     for (int c : {24, 25, 26, 140, 141, 142, 257}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
     if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(25)) & 0xff) {
         stopTembak(me);
-        g_pilih = (g_pilih + 1) % 4;
+        g_pilih = (g_pilih + 1) % 5;
+        g_magnet = 0;
         suara("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET");
         native("BEGIN_TEXT_COMMAND_THEFEED_POST", S("STRING"));
         native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", S(SENJATA[g_pilih].nama));
         native("END_TEXT_COMMAND_THEFEED_POST_TICKER", A(0), A(0));
     }
+    if (g_pilih == 4 && !g_mobil) { magnet(me, now); return; }
     if (angkat(me)) { stopTembak(me); return; }
     // di darat & ada orang deket = nonjok, bukan nembak
     if (!g_on && tinju(me, now)) { stopTembak(me); return; }
@@ -548,9 +603,9 @@ static void hud(int me) {
 
     // bar senjata di bawah, yang dipilih nyala
     kotak(0.5f, 0.955f, 0.56f, 0.06f, 10, 40, 90, 110);
-    for (int i = 0; i < 4; i++) {
-        float x = 0.29f + i * 0.14f;
-        if (i == g_pilih) kotak(x + 0.035f, 0.955f, 0.11f, 0.048f, 60, 160, 255, 130);
+    for (int i = 0; i < 5; i++) {
+        float x = 0.245f + i * 0.112f;
+        if (i == g_pilih) kotak(x + 0.03f, 0.955f, 0.095f, 0.048f, 60, 160, 255, 130);
         tulis(SENJATA[i].nama, x, 0.938f, 0.35f);
     }
 }
@@ -563,7 +618,7 @@ EXPORT bool luvhub_plugin_init() {
     g_berubah = g_lepas = 0;
     g_anim = nullptr;
     g_sasaran = g_kenaPada = g_jedaTinju = g_apiTinju = 0;
-    g_pilih = g_tembak = g_sinar = g_mobil = 0;
+    g_pilih = g_tembak = g_sinar = g_mobil = g_magnet = 0;
     return g_call != nullptr;
 }
 
@@ -653,7 +708,7 @@ EXPORT void luvhub_plugin_tick() {
         native("REMOVE_WEAPON_FROM_PED", A(me), A(native("GET_HASH_KEY", S("GADGET_PARACHUTE"))));
         if ((native("IS_PED_IN_PARACHUTE_FREE_FALL", A(me)) & 0xff) || native("GET_PED_PARACHUTE_STATE", A(me)) > 0)
             native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
-    } else { stopTembak(me); lepasMobil(me, 0.0f); }
+    } else { g_magnet = 0; stopTembak(me); lepasMobil(me, 0.0f); }
     if (!g_on || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
 
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(0));
@@ -702,12 +757,10 @@ EXPORT void luvhub_plugin_tick() {
     else if (!tahanSejak) tahanSejak = now;
     const bool naikTahan = tahanSejak && now - tahanSejak > 600;
     if (naikTahan) g_sampai = 0;
-    // Klik lari = lepas terbang 0,9 detik (turun sekitar 4 m)
-    if (g_on && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff)) g_sisaTurun = 4.0f;
-    if (naikTahan) g_sisaTurun = 0;
-    g_turun = g_sisaTurun > 0;
+    // Tahan lari = turun terus, lepas = melayang lagi
+    g_turun = g_on && !naikTahan && (native("IS_DISABLED_CONTROL_PRESSED", A(0), A(21)) & 0xff);
     if (g_turun) g_mendarat = false;
-    tulis("V12", 0.02f, 0.94f, 0.35f);
+    tulis("V16", 0.02f, 0.94f, 0.35f);
 
     if (tinggi < 2.0f && g_mendarat) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
@@ -719,27 +772,6 @@ EXPORT void luvhub_plugin_tick() {
     }
     if (g_mendarat) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(tinggi > 15.0f ? -20.0f : -6.0f));
-        return;
-    }
-
-    // Lagi turun: posisi digeser pelan-pelan, total pas 4 meter. Gak pake gravitasi
-    static int jamTurun = 0;
-    int dt = now - jamTurun;
-    jamTurun = now;
-    if (g_turun) {
-        if (dt < 0 || dt > 50) dt = 16;
-        float d = dt * 0.008f;  // 8 meter per detik
-        if (d > g_sisaTurun) d = g_sisaTurun;
-        float p[3], t[3];
-        if (posisi(me, p)) {
-            const float bawah[3] = { p[0], p[1], p[2] - d - 1.5f };
-            if (kena(me, p, bawah, t)) g_sisaTurun = 0;  // udah mepet lantai / atap
-            else {
-                native("SET_ENTITY_COORDS_NO_OFFSET", A(me), F(p[0]), F(p[1]), F(p[2] - d), A(0), A(0), A(0));
-                g_sisaTurun -= d;
-            }
-        } else g_sisaTurun = 0;
-        native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
         return;
     }
 
@@ -757,7 +789,9 @@ EXPORT void luvhub_plugin_tick() {
     float naik = (naikTahan ? 15.0f : 0.0f);  // tahan lompat = naik, klik lari = turun dikit
     // nengok bawah = tetep terbang datar. turun cuma pake tombol lari
     if (pitch < 0.0f) pitch = 0.0f;
-    const float mau[3] = { -sinf(yaw) * cosf(pitch) * maju, cosf(yaw) * cosf(pitch) * maju, sinf(pitch) * maju + naik };
+    // tahan lari: diem = turun pelan, maju / ngebut = turunnya secepat terbangnya
+    const float turun = fabsf(maju) > 6.0f ? fabsf(maju) : 6.0f;
+    const float mau[3] = { -sinf(yaw) * cosf(pitch) * maju, cosf(yaw) * cosf(pitch) * maju, g_turun ? -turun : sinf(pitch) * maju + naik };
     static float v[3] = {0, 0, 0};
     static int terakhir = 0;
     if (now - terakhir > 200) v[0] = v[1] = v[2] = 0;  // baru mulai terbang
@@ -796,6 +830,7 @@ EXPORT void luvhub_plugin_tick() {
     float target = g_boost ? pitch / 0.0174533f : laju * -12.0f;  // pelan: condong dikit
     if (target < -60.0f) target = -60.0f;  // jangan sampe nungging kebalik
     if (rendah && target < 0.0f) target = 0.0f;
+    if (g_turun && g_boost && !rendah) target = -30.0f;  // nukik dikit pas turun ngebut
     miring += (target - miring) * 0.12f;  // pelan-pelan biar halus
     native("SET_ENTITY_ROTATION", A(me), F(miring), F(guling), F(yaw / 0.0174533f), A(2), A(1));
 }
