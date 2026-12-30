@@ -25,27 +25,33 @@ static int native(const char* name, T... args) {
 
 static bool g_on = false;
 static int g_ketuk = 0;
-static int g_api[2] = {0, 0};
-static bool g_pose = false;
+static int g_api[4] = {0, 0, 0, 0};
+static bool g_pose = false, g_mendarat = false;
+static bool g_suit = false;  // lagi pake armor (g_on = lagi terbang)
 
 // NOS di dua kaki, looped = gak berhenti sampe armor dimatiin
 static void nos(int me) {
-    native("REQUEST_NAMED_PTFX_ASSET", S("veh_xs_vehicle_mods"));
-    if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("veh_xs_vehicle_mods")) & 0xff)) return;
-    const int tulang[2] = { 14201, 52301 };  // kaki kiri, kanan
-    for (int i = 0; i < 2; i++) {
-        if (g_api[i] && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_api[i])) & 0xff)) continue;
-        native("USE_PARTICLE_FX_ASSET", S("veh_xs_vehicle_mods"));
-        g_api[i] = native("START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE", S("veh_nitrous"), A(me), F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(90.0f), F(0.0f),
-                          A(native("GET_PED_BONE_INDEX", A(me), A(tulang[i]))), F(0.35f), A(0), A(0), A(0));  // ukuran NOS
+    native("REQUEST_NAMED_PTFX_ASSET", S("core"));
+    if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
+    const int tulang[4] = { 14201, 52301, 18905, 57005 };  // kaki kiri, kanan, tangan kiri, kanan
+    for (int i = 0; i < 4; i++) {
+        if (g_api[i] && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_api[i])) & 0xff)) {
+            native("SET_PARTICLE_FX_LOOPED_EVOLUTION", A(g_api[i]), S("throttle"), F(1.0f), A(0));
+            continue;
+        }
+        native("USE_PARTICLE_FX_ASSET", S("core"));
+        g_api[i] = native("START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE", S("veh_exhaust_afterburner"), A(me), F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(90.0f), F(0.0f),
+                          A(native("GET_PED_BONE_INDEX", A(me), A(tulang[i]))), F(i < 2 ? 0.15f : 0.06f), A(0), A(0), A(0));  // ukuran NOS (kaki : tangan)
     }
 }
 
+// Badan tegak, tangan di samping. Miringnya diatur pas terbang
 static void pose(int me) {
-    native("REQUEST_ANIM_DICT", S("skydive@base"));
-    if (!(native("HAS_ANIM_DICT_LOADED", S("skydive@base")) & 0xff)) return;
-    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S("skydive@base"), S("free_idle"), A(3)) & 0xff))
-        native("TASK_PLAY_ANIM", A(me), S("skydive@base"), S("free_idle"), F(8.0f), F(-8.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
+    const char* dict = "amb@world_human_stand_impatient@male@no_sign@base";
+    native("REQUEST_ANIM_DICT", S(dict));
+    if (!(native("HAS_ANIM_DICT_LOADED", S(dict)) & 0xff)) return;
+    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(dict), S("base"), A(3)) & 0xff))
+        native("TASK_PLAY_ANIM", A(me), S(dict), S("base"), F(8.0f), F(-8.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
     g_pose = true;
 }
 
@@ -66,10 +72,10 @@ static void skin() {
     int me = native("PLAYER_PED_ID");
     int sekarang = native("GET_ENTITY_MODEL", A(me));
     int mk47 = native("GET_HASH_KEY", S("MK47"));
-    if (g_on && sekarang != mk47) {
+    if (g_suit && sekarang != mk47) {
         g_modelAsli = sekarang;
         gantiModel(mk47);
-    } else if (!g_on && g_modelAsli && sekarang == mk47) {
+    } else if (!g_suit && g_modelAsli && sekarang == mk47) {
         if (gantiModel(g_modelAsli)) g_modelAsli = 0;
     }
 }
@@ -85,10 +91,10 @@ static float analog(int c) {
 
 static void matikan(int me) {
     g_on = false;
+    g_mendarat = false;
     for (int& h : g_api) { if (h) native("STOP_PARTICLE_FX_LOOPED", A(h), A(0)); h = 0; }
-    if (g_pose) native("CLEAR_PED_TASKS", A(me));
+    if (g_pose) native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     g_pose = false;
-    native("SET_ENTITY_INVINCIBLE", A(me), A(0));
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(1));
     native("GIVE_WEAPON_TO_PED", A(me), A(native("GET_HASH_KEY", S("GADGET_PARACHUTE"))), A(1), A(0), A(0));
 }
@@ -97,7 +103,7 @@ EXPORT bool luvhub_plugin_init() {
     void* lib = dlopen("libshv_ext.so", RTLD_NOW);
     if (!lib) return false;
     g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
-    g_on = false;
+    g_on = g_suit = false;
     return g_call != nullptr;
 }
 
@@ -107,25 +113,51 @@ EXPORT void luvhub_plugin_tick() {
     int now = native("GET_GAME_TIMER");
 
     // Lompat (22) 2x cepat = armor ON / OFF
-    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(22)) & 0xff) {
-        if (g_ketuk && now - g_ketuk < 350) {
-            g_ketuk = 0;
+    // HP (27) ketuk 1x = pake / lepas armor
+    native("DISABLE_CONTROL_ACTION", A(0), A(27), A(1));
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(27)) & 0xff) {
+        g_suit = !g_suit;
+        if (!g_suit) {
             if (g_on) matikan(me);
-            else g_on = true;
+            native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+        }
+    }
+    if (g_suit && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(22)) & 0xff)) {
+        if (g_ketuk && now - g_ketuk < 600) {
+            g_ketuk = 0;
+            if (g_on) g_mendarat = true;  // turun dulu, baru mati
+            else { g_on = true; g_mendarat = false; }
         } else g_ketuk = now;
     }
     skin();
     me = native("PLAYER_PED_ID");  // id ped berubah abis ganti model
+    if (g_suit) {
+        native("SET_ENTITY_INVINCIBLE", A(me), A(1));
+        native("SET_EXPLOSIVE_AMMO_THIS_FRAME", A(pl));
+        native("SET_EXPLOSIVE_MELEE_THIS_FRAME", A(pl));
+    }
     if (!g_on || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
 
-    native("SET_ENTITY_INVINCIBLE", A(me), A(1));
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(0));
-    native("SET_EXPLOSIVE_AMMO_THIS_FRAME", A(pl));
-    native("SET_EXPLOSIVE_MELEE_THIS_FRAME", A(pl));
     for (int c : {21, 22}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
 
     nos(me);
     pose(me);
+
+    // Mendarat: abis lompat 2x, atau tahan lari pas udah deket tanah
+    const uint64_t siapa[] = { A(me) };
+    uint64_t hasil[8] = {0};
+    float tinggi = 100.0f;
+    if (g_call("GET_ENTITY_HEIGHT_ABOVE_GROUND", siapa, 1, hasil)) memcpy(&tinggi, &hasil[0], 4);
+    if (tinggi < 2.0f && (g_mendarat || analog(21) > 0.5f)) {
+        native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
+        matikan(me);
+        return;
+    }
+    if (g_mendarat) {
+        native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(tinggi > 15.0f ? -20.0f : -6.0f));
+        return;
+    }
 
     // Arah terbang ngikutin kamera
     const uint64_t in[] = { A(2) };
@@ -139,11 +171,21 @@ EXPORT void luvhub_plugin_tick() {
 
     float maju = -analog(31) * 35.0f;
     float naik = (analog(22) - analog(21)) * 15.0f;  // tahan lompat = naik, lari = turun
-    native("SET_ENTITY_HEADING", A(me), F(yaw / 0.0174533f));
     native("SET_ENTITY_VELOCITY", A(me), F(-sinf(yaw) * cosf(pitch) * maju), F(cosf(yaw) * cosf(pitch) * maju), F(sinf(pitch) * maju + naik));
+
+    // Diem = tegak. Ngebut = badan rebah, kepala di depan (ikut naik/nukik kamera)
+    static float miring = 0;
+    float laju = maju / 35.0f;
+    float target = laju > 0.1f ? (-80.0f + pitch / 0.0174533f) * laju : 0.0f;
+    miring += (target - miring) * 0.12f;  // pelan-pelan biar halus
+    native("SET_ENTITY_ROTATION", A(me), F(miring), F(0.0f), F(yaw / 0.0174533f), A(2), A(1));
 }
 
 EXPORT void luvhub_plugin_unload() {
-    if (g_call && g_on) matikan(native("PLAYER_PED_ID"));
+    if (g_call) {
+        int me = native("PLAYER_PED_ID");
+        if (g_on) matikan(me);
+        if (g_suit) native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+    }
     g_call = nullptr;
 }
