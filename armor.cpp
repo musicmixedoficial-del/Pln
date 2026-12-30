@@ -1,6 +1,7 @@
 // Armor terbang: terbang, kebal, pukulan & peluru meledak. Plugin berdiri sendiri
 #include <stdint.h>
 #include <string.h>
+#include <stdio.h>
 #include <dlfcn.h>
 
 #define EXPORT extern "C" __attribute__((visibility("default")))
@@ -180,6 +181,7 @@ struct Senjata { const char* nama; const char* dict; const char* klip; const cha
 static const Senjata SENJATA[] = {
     { "Repulsor", "anim@mp_player_intincarsurrenderstd@ps@", "idle_a_fp", "WEAPON_RAYPISTOL", 250, 200, { 18905, 57005 } },
     { "Uni Beam", "timetable@tracy@ig_9_11@", "base_jimmy", "WEAPON_RAILGUN", 120, 300, { 24818, 0 } },
+    { "Laser", "anim@mp_player_intincarsurrenderstd@ps@", "idle_a_fp", "WEAPON_RAYPISTOL", 100, 60, { 57005, 0 } },
     { "Missile", "missexile2switch", "ig_4_switch_trev_to_franklin_loop_fra", "WEAPON_RPG", 600, 200, { 45509, 40269 } },
 };
 static int g_pilih = 0, g_tembak = 0, g_tangan = 0;
@@ -210,6 +212,7 @@ static void stopTembak(int me) {
 
 // Sinar repulsor: digambar tiap frame selama g_sinar belum lewat
 static int g_sinar = 0, g_sinarTulang = 0;
+static bool g_merah = false;  // true = laser
 static float g_ujung[3];
 
 static void ptfx(const char* nama, const float* p, float skala) {
@@ -228,10 +231,12 @@ static void sinar(int me, int now) {
     for (int i = -2; i <= 2; i++) {
         float g = i * 0.012f;
         int merah = i == 0 ? 255 : 90;
-        native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + g), F(g_ujung[0]), F(g_ujung[1]), F(g_ujung[2] + g), A(merah), A(220), A(255), A(230));
-        native("DRAW_LINE", F(a[0] + g), F(a[1]), F(a[2]), F(g_ujung[0] + g), F(g_ujung[1]), F(g_ujung[2]), A(merah), A(220), A(255), A(230));
+        int hijau = g_merah ? (i == 0 ? 160 : 20) : 220, biru = g_merah ? (i == 0 ? 120 : 0) : 255;
+        if (g_merah) merah = 255;
+        native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + g), F(g_ujung[0]), F(g_ujung[1]), F(g_ujung[2] + g), A(merah), A(hijau), A(biru), A(230));
+        native("DRAW_LINE", F(a[0] + g), F(a[1]), F(a[2]), F(g_ujung[0] + g), F(g_ujung[1]), F(g_ujung[2]), A(merah), A(hijau), A(biru), A(230));
     }
-    native("DRAW_LIGHT_WITH_RANGE", F(a[0]), F(a[1]), F(a[2]), A(90), A(200), A(255), F(4.0f), F(6.0f));
+    native("DRAW_LIGHT_WITH_RANGE", F(a[0]), F(a[1]), F(a[2]), A(g_merah ? 255 : 90), A(g_merah ? 40 : 200), A(g_merah ? 20 : 255), F(4.0f), F(6.0f));
 }
 
 // Superhero landing: debu, hantaman, kamera getar
@@ -330,18 +335,70 @@ static bool tinju(int me, int now) {
     return true;
 }
 
+// ===== Angkat mobil: tombol masuk kendaraan (23) = angkat / lempar =====
+static int g_mobil = 0;
+static const char* ANGKAT = "anim@mp_player_intuppersurrender";
+
+static void lepasMobil(int me, float kuat) {
+    if (!g_mobil) return;
+    float rot[3];
+    const uint64_t urut[] = { A(2) };
+    native("DETACH_ENTITY", A(g_mobil), A(1), A(1));
+    native("STOP_ANIM_TASK", A(me), S(ANGKAT), S("idle_a_fp"), F(3.0f));
+    if (kuat > 0 && vektor("GET_GAMEPLAY_CAM_ROT", urut, 1, rot)) {
+        float p = rot[0] * 0.0174533f, y = rot[2] * 0.0174533f;
+        native("SET_ENTITY_VELOCITY", A(g_mobil), F(-sinf(y) * cosf(p) * kuat), F(cosf(y) * cosf(p) * kuat), F(sinf(p) * kuat + 6.0f));
+    }
+    g_mobil = 0;
+}
+
+// true = tangan lagi megang mobil, jangan nembak / nonjok
+static bool angkat(int me) {
+    native("REQUEST_ANIM_DICT", S(ANGKAT));
+    float a[3];
+    if (!posisi(me, a)) return g_mobil != 0;
+    if (g_mobil && !(native("DOES_ENTITY_EXIST", A(g_mobil)) & 0xff)) g_mobil = 0;
+
+    int dekat = 0;
+    if (!g_mobil && !g_on) {
+        dekat = native("GET_CLOSEST_VEHICLE", F(a[0]), F(a[1]), F(a[2]), F(4.0f), A(0), A(70));
+        if (!dekat) return false;
+    }
+    if (!g_mobil && !dekat) return false;
+
+    native("DISABLE_CONTROL_ACTION", A(0), A(23), A(1));  // biar gak malah masuk mobil
+    bool tekan = native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(23)) & 0xff;
+
+    if (!g_mobil) {
+        if (!tekan) return false;
+        g_mobil = dekat;
+        native("ATTACH_ENTITY_TO_ENTITY", A(g_mobil), A(me), A(native("GET_PED_BONE_INDEX", A(me), A(0))),
+               F(0.0f), F(0.0f), F(1.6f), F(0.0f), F(0.0f), F(90.0f), A(0), A(0), A(0), A(0), A(2), A(1));
+        suara("Hit_1", "LONG_PLAYER_SWITCH_SOUNDS");
+        return true;
+    }
+    if (tekan || (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(24)) & 0xff)) {
+        lepasMobil(me, 45.0f);
+        return true;
+    }
+    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(ANGKAT), S("idle_a_fp"), A(3)) & 0xff))
+        native("TASK_PLAY_ANIM", A(me), S(ANGKAT), S("idle_a_fp"), F(8.0f), F(-4.0f), A(-1), A(49), F(0.0f), A(0), A(0), A(0));
+    return true;
+}
+
 // Tahan tombol serang = nembak, tombol bidik = ganti senjata
 static void kekuatan(int me, int now) {
     sinar(me, now);
     for (int c : {24, 25, 26, 140, 141, 142, 257}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
     if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(25)) & 0xff) {
         stopTembak(me);
-        g_pilih = (g_pilih + 1) % 3;
+        g_pilih = (g_pilih + 1) % 4;
         suara("SELECT", "HUD_FRONTEND_DEFAULT_SOUNDSET");
         native("BEGIN_TEXT_COMMAND_THEFEED_POST", S("STRING"));
         native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", S(SENJATA[g_pilih].nama));
         native("END_TEXT_COMMAND_THEFEED_POST_TICKER", A(0), A(0));
     }
+    if (angkat(me)) { stopTembak(me); return; }
     // di darat & ada orang deket = nonjok, bukan nembak
     if (!g_on && tinju(me, now)) { stopTembak(me); return; }
     const Senjata& w = SENJATA[g_pilih];
@@ -380,12 +437,75 @@ static void kekuatan(int me, int now) {
     native("SHOOT_SINGLE_BULLET_BETWEEN_COORDS", F(asal[0]), F(asal[1]), F(asal[2]), F(tujuan[0]), F(tujuan[1]), F(tujuan[2]),
            A(w.damage), A(1), A(hash), A(me), A(1), A(0), F(-1.0f));
 
-    if (g_pilih == 0) {
+    if (g_pilih <= 1) {  // repulsor & laser punya sinar
+        g_merah = g_pilih == 1;
         g_sinar = now + 120;
         g_sinarTulang = tulang;
         memcpy(g_ujung, tujuan, sizeof(g_ujung));  // sinar berhenti di target
         ptfx("exp_grd_plane_post", tujuan, 1.0f);
         ptfx("ent_brk_sparking_wires", asal, 0.6f);
+    }
+}
+
+// ===== HUD Iron Man =====
+static void kotak(float x, float y, float w, float h, int cr, int cg, int cb, int ca) {
+    native("DRAW_RECT", F(x), F(y), F(w), F(h), A(cr), A(cg), A(cb), A(ca), A(0));
+}
+
+static void tulis(const char* t, float x, float y, float skala) {
+    native("SET_TEXT_FONT", A(4));
+    native("SET_TEXT_SCALE", F(skala), F(skala));
+    native("SET_TEXT_COLOUR", A(210), A(235), A(255), A(230));
+    native("BEGIN_TEXT_COMMAND_DISPLAY_TEXT", S("STRING"));
+    native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", S(t));
+    native("END_TEXT_COMMAND_DISPLAY_TEXT", F(x), F(y), A(0));
+}
+
+static float angka(const char* nama, int ent) {
+    const uint64_t in[] = { A(ent) };
+    uint64_t out[8] = {0};
+    float v = 0;
+    if (g_call(nama, in, 1, out)) memcpy(&v, &out[0], 4);
+    return v;
+}
+
+// judul + 10 batang, isi 0..1
+static void meter(const char* judul, float y, float isi) {
+    tulis(judul, 0.925f, y, 0.35f);
+    for (int i = 0; i < 10; i++)
+        kotak(0.929f + i * 0.0055f, y + 0.042f, 0.0025f, 0.022f, 210, 235, 255, i < isi * 10.0f ? 230 : 60);
+}
+
+static void hud(int me) {
+    native("HIDE_HUD_COMPONENT_THIS_FRAME", A(14));  // crosshair bawaan
+
+    // garis bidik merah, pas di tengah layar
+    kotak(0.5f, 0.5f, 1.0f, 0.0015f, 220, 30, 30, 90);
+    kotak(0.5f, 0.5f, 0.001f, 1.0f, 220, 30, 30, 90);
+    for (int i = -1; i <= 1; i += 2) {  // bingkai target
+        kotak(0.5f + i * 0.016f, 0.5f, 0.0015f, 0.05f, 255, 40, 40, 200);
+        kotak(0.5f, 0.5f + i * 0.028f, 0.028f, 0.0025f, 255, 40, 40, 200);
+    }
+
+    // panel kanan
+    kotak(0.952f, 0.52f, 0.072f, 0.44f, 10, 40, 90, 110);
+    kotak(0.916f, 0.52f, 0.0015f, 0.44f, 60, 160, 255, 200);
+    char speed[24], tinggi[24];
+    float v = angka("GET_ENTITY_SPEED", me) * 3.6f, h = angka("GET_ENTITY_HEIGHT_ABOVE_GROUND", me);
+    if (h < 1.5f) h = 0;
+    snprintf(speed, sizeof(speed), "SPEED %d", (int)v);
+    snprintf(tinggi, sizeof(tinggi), "HEIGHT %d", (int)h);
+    meter("ARMOR", 0.31f, native("GET_PED_ARMOUR", A(me)) / 100.0f);
+    meter("HEALTH", 0.41f, (native("GET_ENTITY_HEALTH", A(me)) - 100) / 100.0f);
+    meter(speed, 0.51f, v / 216.0f);
+    meter(tinggi, 0.61f, h / 200.0f);
+
+    // bar senjata di bawah, yang dipilih nyala
+    kotak(0.5f, 0.955f, 0.56f, 0.06f, 10, 40, 90, 110);
+    for (int i = 0; i < 4; i++) {
+        float x = 0.29f + i * 0.14f;
+        if (i == g_pilih) kotak(x + 0.035f, 0.955f, 0.11f, 0.048f, 60, 160, 255, 130);
+        tulis(SENJATA[i].nama, x, 0.938f, 0.35f);
     }
 }
 
@@ -397,7 +517,7 @@ EXPORT bool luvhub_plugin_init() {
     g_berubah = g_lepas = 0;
     g_anim = nullptr;
     g_sasaran = g_kenaPada = g_jedaTinju = g_apiTinju = 0;
-    g_pilih = g_tembak = g_sinar = 0;
+    g_pilih = g_tembak = g_sinar = g_mobil = 0;
     return g_call != nullptr;
 }
 
@@ -426,6 +546,7 @@ EXPORT void luvhub_plugin_tick() {
         g_suit = !g_suit;
         if (!g_suit) {
             native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+            native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(native("PLAYER_ID")), F(1.0f));
             native("RESET_PED_MOVEMENT_CLIPSET", A(me), F(0.25f));
         }
     }
@@ -454,8 +575,15 @@ EXPORT void luvhub_plugin_tick() {
         native("REQUEST_ANIM_SET", S("move_m@muscle@a"));
         if (native("HAS_ANIM_SET_LOADED", S("move_m@muscle@a")) & 0xff)
             native("SET_PED_MOVEMENT_CLIPSET", A(me), S("move_m@muscle@a"), F(0.25f));
+        // lari cepet (cuma di darat)
+        if (!g_on) {
+            native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(pl), F(1.25f));  // cepet tapi wajar
+            if (native("IS_PED_RUNNING", A(me)) & 0xff || native("IS_PED_SPRINTING", A(me)) & 0xff)
+                native("SET_PED_MOVE_RATE_OVERRIDE", A(me), F(1.25f));
+        }
         if (!g_berubah && !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) kekuatan(me, now);
-    } else stopTembak(me);
+        hud(me);
+    } else { stopTembak(me); lepasMobil(me, 0.0f); }
     if (!g_on || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
 
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(0));
@@ -471,7 +599,7 @@ EXPORT void luvhub_plugin_tick() {
     if (g_boost && !tadi) {
         native("ANIMPOSTFX_PLAY", S("RaceTurbo"), A(0), A(0));
         blurSelesai = now + 700;
-        suara("MP_Flash", "WastedSounds");
+        suara("1st_Person_Transition", "PLAYER_SWITCH_CUSTOM_SOUNDSET");
     }
     if (blurSelesai && now >= blurSelesai) {
         blurSelesai = 0;
@@ -487,7 +615,7 @@ EXPORT void luvhub_plugin_tick() {
     else if (ngebut) gaya = g_boost ? NGEBUT : MAJU;
     else if (dorong < -0.25f) gaya = MUNDUR;
     else if (analog(22) > 0.5f) gaya = NAIK;
-    g_nembak = g_anim != nullptr;
+    g_nembak = g_anim != nullptr || g_mobil;
     pose(me, gaya);
 
     // Mendarat: abis lompat 2x, atau tahan lari pas udah deket tanah
@@ -502,7 +630,7 @@ EXPORT void luvhub_plugin_tick() {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
         matikan(me);
         hantam(me);
-        suara("ScreenFlash", "MissionFailedSounds");
+        suara("Hit_1", "LONG_PLAYER_SWITCH_SOUNDS");
         mainkan(me, BANGUN, "getup_r_0", 1200);  // mendarat terus bangkit
         return;
     }
@@ -529,6 +657,10 @@ EXPORT void luvhub_plugin_tick() {
     if (now - terakhir > 200) v[0] = v[1] = v[2] = 0;  // baru mulai terbang
     terakhir = now;
     for (int i = 0; i < 3; i++) v[i] += (mau[i] - v[i]) * 0.08f;  // makin kecil makin licin
+    // deket tanah & gak lagi mau mendarat: rem turunnya biar gak nabrak
+    bool rendah = tinggi < 4.0f && analog(21) <= 0.5f;
+    if (rendah && v[2] < 0) v[2] = tinggi < 2.5f ? 2.0f : v[2] * 0.5f;
+    if (native("IS_PED_RAGDOLL", A(me)) & 0xff) native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     native("SET_ENTITY_VELOCITY", A(me), F(v[0]), F(v[1]), F(v[2]));
 
     // Diem = tegak. Ngebut = badan rebah, kepala di depan (ikut naik/nukik kamera)
@@ -538,6 +670,8 @@ EXPORT void luvhub_plugin_tick() {
     guling += ((g_boost ? analog(30) * 25.0f : 0.0f) - guling) * 0.08f;
     // dive_glide udah posisi rebah, jadi cukup ikut miring kamera
     float target = g_boost ? pitch / 0.0174533f : laju * -12.0f;  // pelan: condong dikit
+    if (target < -60.0f) target = -60.0f;  // jangan sampe nungging kebalik
+    if (rendah && target < 0.0f) target = 0.0f;
     miring += (target - miring) * 0.12f;  // pelan-pelan biar halus
     native("SET_ENTITY_ROTATION", A(me), F(miring), F(guling), F(yaw / 0.0174533f), A(2), A(1));
 }
@@ -547,9 +681,11 @@ EXPORT void luvhub_plugin_unload() {
         int me = native("PLAYER_PED_ID");
         stopTembak(me);
         padamTinju();
+        lepasMobil(me, 0.0f);
         if (g_on) matikan(me);
         if (g_suit) {
             native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+            native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(native("PLAYER_ID")), F(1.0f));
             native("RESET_PED_MOVEMENT_CLIPSET", A(me), F(0.25f));
         }
     }
