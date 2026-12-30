@@ -80,6 +80,16 @@ static void skin() {
     }
 }
 
+// Animasi bawaan game: berubah (pamer otot) dan jongkok ala superhero
+static const char* BERUBAH = "amb@world_human_muscle_flex@arms_in_front@idle_a";
+static const char* JONGKOK = "amb@medic@standing@kneel@base";
+static int g_berubah = 0, g_lepas = 0;  // waktu selesai animasi
+
+static void mainkan(int me, const char* dict, const char* nama, int lama) {
+    if (native("HAS_ANIM_DICT_LOADED", S(dict)) & 0xff)
+        native("TASK_PLAY_ANIM", A(me), S(dict), S(nama), F(8.0f), F(-4.0f), A(lama), A(0), F(0.0f), A(0), A(0), A(0));
+}
+
 static float analog(int c) {
     const uint64_t in[] = { A(0), A(c) };
     uint64_t out[8] = {0};
@@ -104,6 +114,7 @@ EXPORT bool luvhub_plugin_init() {
     if (!lib) return false;
     g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
     g_on = g_suit = false;
+    g_berubah = g_lepas = 0;
     return g_call != nullptr;
 }
 
@@ -116,18 +127,32 @@ EXPORT void luvhub_plugin_tick() {
     // HP (27) ketuk 1x = pake / lepas armor
     native("DISABLE_CONTROL_ACTION", A(0), A(27), A(1));
     if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(27)) & 0xff) {
-        g_suit = !g_suit;
-        if (!g_suit) {
+        if (!g_berubah) {
             if (g_on) matikan(me);
-            native("SET_ENTITY_INVINCIBLE", A(me), A(0));
+            mainkan(me, BERUBAH, "idle_a", 1200);
+            g_berubah = now + 1200;
         }
+    }
+    native("REQUEST_ANIM_DICT", S(BERUBAH));
+    native("REQUEST_ANIM_DICT", S(JONGKOK));
+    // Abis animasi baru ganti skin
+    if (g_berubah && now >= g_berubah) {
+        g_berubah = 0;
+        g_suit = !g_suit;
+        if (!g_suit) native("SET_ENTITY_INVINCIBLE", A(me), A(0));
     }
     if (g_suit && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(22)) & 0xff)) {
         if (g_ketuk && now - g_ketuk < 600) {
             g_ketuk = 0;
             if (g_on) g_mendarat = true;  // turun dulu, baru mati
-            else { g_on = true; g_mendarat = false; }
+            else if (!g_lepas) { mainkan(me, JONGKOK, "base", 600); g_lepas = now + 600; }  // ancang-ancang
         } else g_ketuk = now;
+    }
+    if (g_lepas && now >= g_lepas) {
+        g_lepas = 0;
+        g_on = true;
+        g_mendarat = false;
+        native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(15.0f));
     }
     skin();
     me = native("PLAYER_PED_ID");  // id ped berubah abis ganti model
@@ -152,6 +177,7 @@ EXPORT void luvhub_plugin_tick() {
     if (tinggi < 2.0f && (g_mendarat || analog(21) > 0.5f)) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
         matikan(me);
+        mainkan(me, JONGKOK, "base", 1200);  // mendarat ala superhero
         return;
     }
     if (g_mendarat) {
