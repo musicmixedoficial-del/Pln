@@ -27,7 +27,7 @@ static int native(const char* name, T... args) {
 
 static bool g_on = false;
 static int g_ketuk = 0;
-static int g_api[8] = {0};  // dua lapis api per titik, gantian
+static int g_api[12] = {0};  // tiga lapis api per titik, gantian
 static int g_ekor[4] = {0, 0, 0, 0};  // semburan + jejak di kaki
 static bool g_pose = false, g_mendarat = false;
 static int g_sampai = 0;
@@ -56,12 +56,12 @@ static void nos(int me) {
     // Efek api bisa abis sendiri. Dua lapis disegerin gantian, jadi selalu ada yang nyala
     static int segar = 0, lapis = 0;
     int skrg = native("GET_GAME_TIMER");
-    if (skrg - segar > 1000) {
+    if (skrg - segar > 400) {
         segar = skrg;
-        lapis ^= 1;
+        lapis = (lapis + 1) % 3;
         for (int j = lapis * 4; j < lapis * 4 + 4; j++) { if (g_api[j]) native("STOP_PARTICLE_FX_LOOPED", A(g_api[j]), A(0)); g_api[j] = 0; }
     }
-    for (int j = 0; j < 8; j++) {
+    for (int j = 0; j < 12; j++) {
         const int i = j % 4;
         if (g_api[j] && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_api[j])) & 0xff)) {
             native("SET_PARTICLE_FX_LOOPED_EVOLUTION", A(g_api[j]), S("throttle"), F(1.0f), A(0));
@@ -608,7 +608,6 @@ EXPORT void luvhub_plugin_tick() {
     }
     if (g_ketuk && now - g_ketuk >= 600) {
         g_ketuk = 0;
-        if (g_on && analog(22) < 0.5f) g_sampai = now + 600;  // 1x lompat = turun dikit
     }
     if (g_lepas && now >= g_lepas) {
         g_lepas = 0;
@@ -702,9 +701,11 @@ EXPORT void luvhub_plugin_tick() {
     else if (!tahanSejak) tahanSejak = now;
     const bool naikTahan = tahanSejak && now - tahanSejak > 600;
     if (naikTahan) g_sampai = 0;
+    // Klik lari = lepas terbang 0,9 detik (turun sekitar 4 m)
+    if (g_on && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff)) g_sampai = now + 900;
     g_turun = now < g_sampai;
     if (g_turun) g_mendarat = false;
-    tulis("V8", 0.02f, 0.94f, 0.35f);
+    tulis("V11", 0.02f, 0.94f, 0.35f);
 
     if (tinggi < 2.0f && g_mendarat) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
@@ -719,6 +720,12 @@ EXPORT void luvhub_plugin_tick() {
         return;
     }
 
+    // Lagi turun: gravitasi dinyalain bentar, abis itu otomatis terbang lagi
+    if (g_turun) {
+        native("SET_ENTITY_HAS_GRAVITY", A(me), A(1));
+        return;
+    }
+
     // Arah terbang ngikutin kamera
     const uint64_t in[] = { A(2) };
     uint64_t out[8] = {0};
@@ -730,7 +737,7 @@ EXPORT void luvhub_plugin_tick() {
     yaw *= 0.0174533f;
 
     float maju = -analog(31) * (g_boost ? 70.0f : 45.0f);
-    float naik = (naikTahan ? 15.0f : 0.0f) - (g_turun ? 10.0f : 0.0f);  // tahan lompat = naik, 1x lompat = turun dikit
+    float naik = (naikTahan ? 15.0f : 0.0f);  // tahan lompat = naik, klik lari = turun dikit
     // nengok bawah = tetep terbang datar. turun cuma pake tombol lari
     if (pitch < 0.0f) pitch = 0.0f;
     const float mau[3] = { -sinf(yaw) * cosf(pitch) * maju, cosf(yaw) * cosf(pitch) * maju, sinf(pitch) * maju + naik };
