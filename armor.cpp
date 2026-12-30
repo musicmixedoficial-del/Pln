@@ -529,7 +529,7 @@ static void hud(int me) {
     snprintf(tinggi, sizeof(tinggi), "HEIGHT %d", (int)h);
     meter("ARMOR", 0.31f, native("GET_PED_ARMOUR", A(me)) / 100.0f);
     meter("HEALTH", 0.41f, (native("GET_ENTITY_HEALTH", A(me)) - 100) / 100.0f);
-    meter(speed, 0.51f, v / 216.0f);
+    meter(speed, 0.51f, v / 324.0f);
     meter(tinggi, 0.61f, h / 200.0f);
 
     // bar senjata di bawah, yang dipilih nyala
@@ -678,7 +678,7 @@ EXPORT void luvhub_plugin_tick() {
     // api nyala cuma pas di udara, atau lagi mau lepas landas
     if (tinggi > 1.15f || analog(22) > 0.5f) nos(me);
     else matiApi();
-    if (tinggi < 2.0f && (g_mendarat || analog(21) > 0.5f)) {
+    if (tinggi < 2.0f && g_mendarat) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
         matikan(me);
         hantam(me);
@@ -701,23 +701,43 @@ EXPORT void luvhub_plugin_tick() {
     pitch *= 0.0174533f;
     yaw *= 0.0174533f;
 
-    float maju = -analog(31) * (g_boost ? 60.0f : 30.0f);
+    float maju = -analog(31) * (g_boost ? 70.0f : 45.0f);
     float naik = (analog(22) - analog(21)) * 15.0f;  // tahan lompat = naik, lari = turun
+    // nengok bawah dikit (< 20 derajat) = tetep terbang datar, bukan turun
+    if (pitch < 0.0f) pitch = pitch > -0.35f ? 0.0f : pitch + 0.35f;
     const float mau[3] = { -sinf(yaw) * cosf(pitch) * maju, cosf(yaw) * cosf(pitch) * maju, sinf(pitch) * maju + naik };
     static float v[3] = {0, 0, 0};
     static int terakhir = 0;
     if (now - terakhir > 200) v[0] = v[1] = v[2] = 0;  // baru mulai terbang
     terakhir = now;
     for (int i = 0; i < 3; i++) v[i] += (mau[i] - v[i]) * 0.08f;  // makin kecil makin licin
-    // deket tanah & gak lagi mau mendarat: rem turunnya biar gak nabrak
-    bool rendah = tinggi < 4.0f && analog(21) <= 0.5f;
-    if (rendah && v[2] < 0) v[2] = tinggi < 2.5f ? 2.0f : v[2] * 0.5f;
+    // jarak ke apa pun di bawah (atap juga, bukan cuma tanah)
+    float pos[3] = {0, 0, 0}, titik[3];
+    if (posisi(me, pos)) {
+        const float bawah[3] = { pos[0], pos[1], pos[2] - 40.0f };
+        if (kena(me, pos, bawah, titik) && pos[2] - titik[2] < tinggi) tinggi = pos[2] - titik[2];
+        // ada tembok / tanah di depan arah gerak: rem
+        float laj = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        if (laj > 1.0f) {
+            const float pj = 3.0f + laj * 0.4f;
+            const float depan[3] = { pos[0] + v[0] / laj * pj, pos[1] + v[1] / laj * pj, pos[2] + v[2] / laj * pj };
+            if (kena(me, pos, depan, titik)) {
+                float j = sqrtf((titik[0] - pos[0]) * (titik[0] - pos[0]) + (titik[1] - pos[1]) * (titik[1] - pos[1]) + (titik[2] - pos[2]) * (titik[2] - pos[2]));
+                float sisa = j > 3.0f ? (j - 3.0f) / pj : 0.0f;
+                for (int i = 0; i < 3; i++) v[i] *= sisa;
+            }
+        }
+    }
+    // makin deket bawah makin pelan turunnya, mentok melayang di 2,5 m
+    bool rendah = tinggi < 8.0f;
+    float batas = (2.5f - tinggi) * (tinggi < 2.5f ? 3.0f : 1.2f);
+    if (v[2] < batas) v[2] = batas;
     if (native("IS_PED_RAGDOLL", A(me)) & 0xff) native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     native("SET_ENTITY_VELOCITY", A(me), F(v[0]), F(v[1]), F(v[2]));
 
     // Diem = tegak. Ngebut = badan rebah, kepala di depan (ikut naik/nukik kamera)
     static float miring = 0;
-    float laju = maju / 30.0f;
+    float laju = maju / 45.0f;
     static float guling = 0;  // badan ikut miring pas belok
     guling += ((g_boost ? analog(30) * 25.0f : 0.0f) - guling) * 0.08f;
     // dive_glide udah posisi rebah, jadi cukup ikut miring kamera
