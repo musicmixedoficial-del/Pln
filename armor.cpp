@@ -26,43 +26,53 @@ static int native(const char* name, T... args) {
 static bool g_on = false;
 static int g_ketuk = 0;
 static int g_api[4] = {0, 0, 0, 0};
+static int g_ekor[4] = {0, 0, 0, 0};  // semburan + jejak di kaki
 static bool g_pose = false, g_mendarat = false;
+static bool g_boost = false;  // lagi ngebut
 static bool g_suit = false;  // lagi pake armor (g_on = lagi terbang)
+
+// Lapisan api dari Thruster.cs: semburan velum + jejak asap, di dua kaki
+static void ekor(int me) {
+    const int kaki[2] = { 14201, 52301 };
+    const char* efek[2] = { "veh_exhaust_velum", "proj_tank_trail" };
+    for (int i = 0; i < 4; i++) {
+        if (g_ekor[i] && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_ekor[i])) & 0xff)) continue;
+        native("USE_PARTICLE_FX_ASSET", S("core"));
+        g_ekor[i] = native("START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE", S(efek[i / 2]), A(me), F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(90.0f), F(0.0f),
+                           A(native("GET_PED_BONE_INDEX", A(me), A(kaki[i % 2]))), F(i < 2 ? 2.0f : 0.6f), A(0), A(0), A(0));
+    }
+}
 
 // NOS di dua kaki, looped = gak berhenti sampe armor dimatiin
 static void nos(int me) {
     native("REQUEST_NAMED_PTFX_ASSET", S("core"));
     if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
     const int tulang[4] = { 14201, 52301, 18905, 57005 };  // kaki kiri, kanan, tangan kiri, kanan
+    ekor(me);
     for (int i = 0; i < 4; i++) {
         if (g_api[i] && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_api[i])) & 0xff)) {
             native("SET_PARTICLE_FX_LOOPED_EVOLUTION", A(g_api[i]), S("throttle"), F(1.0f), A(0));
+            // api gede pas ngebut
+            native("SET_PARTICLE_FX_LOOPED_SCALE", A(g_api[i]), F(i < 2 ? (g_boost ? 1.0f : 0.5f) : (g_boost ? 0.4f : 0.2f)));
             continue;
         }
         native("USE_PARTICLE_FX_ASSET", S("core"));
         g_api[i] = native("START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE", S("veh_exhaust_afterburner"), A(me), F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(90.0f), F(0.0f),
-                          A(native("GET_PED_BONE_INDEX", A(me), A(tulang[i]))), F(i < 2 ? 0.15f : 0.06f), A(0), A(0), A(0));  // ukuran NOS (kaki : tangan)
+                          A(native("GET_PED_BONE_INDEX", A(me), A(tulang[i]))), F(i < 2 ? (g_boost ? 1.0f : 0.5f) : (g_boost ? 0.4f : 0.2f)), A(0), A(0), A(0));  // ukuran NOS (kaki : tangan)
     }
 }
 
 // Pose terbang, nama animasi sama kayak SuitOperator.cs
 enum Gaya { DIAM, NAIK, MAJU, NGEBUT, MUNDUR, TURUN };
 struct Lapis { const char* dict; const char* klip; };
-static const Lapis BADAN[] = {  // seluruh badan (flag 1)
-    { "skydive@parachute@", "chute_idle" },
-    { "amb@world_human_yoga@male@base", "base" },
-    { "skydive@parachute@first_person", "chute_idle_alt_lookleft" },
-    { "missfam5_yoga", "c5_pose" },
-    { "skydive@parachute@", "chute_landing" },
-    { "missfam5_yoga", "c5_pose" },
-};
-static const Lapis TANGAN[] = {  // badan atas (flag 49)
-    { "move_m@wading", "idle_intro" },
-    { "amb@world_human_seat_steps@female@hands_by_sides@idle_b", "idle_d" },
-    { "move_m@wading", "idle_intro" },
-    { "swimming@scuba", "dive_glide" },
-    { "anim@mp_player_intuppersurrender", "idle_a_fp" },
-    { "missfra1mcs_2_crew_react", "handsup_standing_base" },
+// Semua pose tegak, cuma ngebut yang rebah
+static const Lapis BADAN[] = {
+    { "move_m@generic", "idle" },        // DIAM
+    { "move_m@generic", "idle" },        // NAIK
+    { "move_m@generic", "idle" },        // MAJU (badannya dicondongin)
+    { "swimming@scuba", "dive_glide" },  // NGEBUT
+    { "move_m@generic", "idle" },        // MUNDUR
+    { "move_m@generic", "idle" },        // TURUN
 };
 static int g_gaya = -1;
 static bool g_nembak = false;  // tangan lagi dipake nembak
@@ -74,19 +84,11 @@ static void main_lapis(int me, const Lapis& l, int flag) {
 
 static void pose(int me, int gaya) {
     native("REQUEST_ANIM_DICT", S(BADAN[gaya].dict));
-    native("REQUEST_ANIM_DICT", S(TANGAN[gaya].dict));
-    if (!(native("HAS_ANIM_DICT_LOADED", S(BADAN[gaya].dict)) & 0xff) || !(native("HAS_ANIM_DICT_LOADED", S(TANGAN[gaya].dict)) & 0xff)) return;
-    if (g_gaya >= 0 && g_gaya != gaya) {
+    if (!(native("HAS_ANIM_DICT_LOADED", S(BADAN[gaya].dict)) & 0xff)) return;
+    if (g_gaya >= 0 && strcmp(BADAN[g_gaya].klip, BADAN[gaya].klip))
         native("STOP_ANIM_TASK", A(me), S(BADAN[g_gaya].dict), S(BADAN[g_gaya].klip), F(3.0f));
-        native("STOP_ANIM_TASK", A(me), S(TANGAN[g_gaya].dict), S(TANGAN[g_gaya].klip), F(3.0f));
-    }
     g_gaya = gaya;
     main_lapis(me, BADAN[gaya], 1);
-    if (!g_nembak) main_lapis(me, TANGAN[gaya], 49);
-    if (gaya == NGEBUT) {  // dive_glide ditahan diem
-        native("SET_ENTITY_ANIM_CURRENT_TIME", A(me), S("swimming@scuba"), S("dive_glide"), F(1.0f));
-        native("SET_ENTITY_ANIM_SPEED", A(me), S("swimming@scuba"), S("dive_glide"), F(0.0f));
-    }
     g_pose = true;
 }
 
@@ -118,7 +120,6 @@ static void skin() {
 // Animasi bawaan game: berubah (pamer otot) dan jongkok ala superhero
 static const char* BERUBAH = "anim@mp_player_intupperkarate_chops";  // dari MK47.ini
 static const char* JONGKOK = "amb@medic@standing@kneel@base";
-static const char* BANGUN = "get_up@directional@movement@from_knees@action";
 static int g_berubah = 0, g_lepas = 0;  // waktu selesai animasi
 
 static void mainkan(int me, const char* dict, const char* nama, int lama) {
@@ -138,8 +139,10 @@ static float analog(int c) {
 static void matikan(int me) {
     g_on = false;
     g_mendarat = false;
+    g_boost = false;
     native("SET_PED_CAN_RAGDOLL", A(me), A(1));
     for (int& h : g_api) { if (h) native("STOP_PARTICLE_FX_LOOPED", A(h), A(0)); h = 0; }
+    for (int& h : g_ekor) { if (h) native("STOP_PARTICLE_FX_LOOPED", A(h), A(0)); h = 0; }
     if (g_pose) native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     g_pose = false;
     g_gaya = -1;
@@ -169,10 +172,48 @@ static void stopTembak(int me) {
     g_anim = nullptr;
 }
 
-// Tahan tombol serang = nembak, tombol lihat belakang = ganti senjata
+// Sinar repulsor: digambar tiap frame selama g_sinar belum lewat
+static int g_sinar = 0, g_sinarTulang = 0;
+static float g_ujung[3];
+
+static void ptfx(const char* nama, const float* p, float skala) {
+    native("REQUEST_NAMED_PTFX_ASSET", S("core"));
+    if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
+    native("USE_PARTICLE_FX_ASSET", S("core"));
+    native("START_PARTICLE_FX_NON_LOOPED_AT_COORD", S(nama), F(p[0]), F(p[1]), F(p[2]), F(0.0f), F(0.0f), F(0.0f), F(skala), A(0), A(0), A(0));
+}
+
+static void sinar(int me, int now) {
+    if (now >= g_sinar) return;
+    float a[3];
+    const uint64_t in[] = { A(me), A(g_sinarTulang), F(0.0f), F(0.0f), F(0.0f) };
+    if (!vektor("GET_PED_BONE_COORDS", in, 5, a)) return;
+    // inti putih + pinggiran biru biar keliatan tebel
+    for (int i = -2; i <= 2; i++) {
+        float g = i * 0.012f;
+        int merah = i == 0 ? 255 : 90;
+        native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + g), F(g_ujung[0]), F(g_ujung[1]), F(g_ujung[2] + g), A(merah), A(220), A(255), A(230));
+        native("DRAW_LINE", F(a[0] + g), F(a[1]), F(a[2]), F(g_ujung[0] + g), F(g_ujung[1]), F(g_ujung[2]), A(merah), A(220), A(255), A(230));
+    }
+    native("DRAW_LIGHT_WITH_RANGE", F(a[0]), F(a[1]), F(a[2]), A(90), A(200), A(255), F(4.0f), F(6.0f));
+}
+
+// Superhero landing: debu, hantaman, kamera getar
+static void hantam(int me) {
+    float p[3];
+    const uint64_t in[] = { A(me), A(1) };
+    if (!vektor("GET_ENTITY_COORDS", in, 2, p)) return;
+    p[2] -= 1.0f;
+    ptfx("veh_sub_crush", p, 4.0f);
+    ptfx("ent_amb_stoner_landing", p, 4.0f);
+    native("SHAKE_GAMEPLAY_CAM", S("LARGE_EXPLOSION_SHAKE"), F(0.4f));
+}
+
+// Tahan tombol serang = nembak, tombol bidik = ganti senjata
 static void kekuatan(int me, int now) {
+    sinar(me, now);
     for (int c : {24, 25, 26, 140, 141, 142, 257}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
-    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(26)) & 0xff) {
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(25)) & 0xff) {
         stopTembak(me);
         g_pilih = (g_pilih + 1) % 3;
         native("BEGIN_TEXT_COMMAND_THEFEED_POST", S("STRING"));
@@ -211,6 +252,13 @@ static void kekuatan(int me, int now) {
 
     native("SHOOT_SINGLE_BULLET_BETWEEN_COORDS", F(asal[0]), F(asal[1]), F(asal[2]), F(tujuan[0]), F(tujuan[1]), F(tujuan[2]),
            A(w.damage), A(1), A(hash), A(me), A(1), A(0), F(-1.0f));
+
+    if (g_pilih == 0) {
+        g_sinar = now + 120;
+        g_sinarTulang = tulang;
+        for (int i = 0; i < 3; i++) g_ujung[i] = asal[i] + d[i] / pj * 60.0f;
+        ptfx("ent_brk_sparking_wires", asal, 0.6f);
+    }
 }
 
 EXPORT bool luvhub_plugin_init() {
@@ -220,7 +268,7 @@ EXPORT bool luvhub_plugin_init() {
     g_on = g_suit = false;
     g_berubah = g_lepas = 0;
     g_anim = nullptr;
-    g_pilih = g_tembak = 0;
+    g_pilih = g_tembak = g_sinar = 0;
     return g_call != nullptr;
 }
 
@@ -241,7 +289,6 @@ EXPORT void luvhub_plugin_tick() {
     }
     native("REQUEST_ANIM_DICT", S(BERUBAH));
     native("REQUEST_ANIM_DICT", S(JONGKOK));
-    native("REQUEST_ANIM_DICT", S(BANGUN));
     // Abis animasi baru ganti skin
     if (g_berubah && now >= g_berubah) {
         g_berubah = 0;
@@ -281,6 +328,7 @@ EXPORT void luvhub_plugin_tick() {
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(0));
     for (int c : {21, 22}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
 
+    g_boost = -analog(31) > 0.9f;
     nos(me);
     // ambang masuk 0.5, keluar 0.25, biar pose gak kedip-kedip
     static bool ngebut = false;
@@ -303,7 +351,8 @@ EXPORT void luvhub_plugin_tick() {
     if (tinggi < 2.0f && (g_mendarat || analog(21) > 0.5f)) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
         matikan(me);
-        mainkan(me, BANGUN, "getup_r_0", 1200);  // mendarat terus bangkit
+        hantam(me);
+        mainkan(me, JONGKOK, "base", 900);  // mendarat jongkok
         return;
     }
     if (g_mendarat) {
@@ -331,7 +380,9 @@ EXPORT void luvhub_plugin_tick() {
     static float guling = 0;  // badan ikut miring pas belok
     guling += ((ngebut ? analog(30) * 25.0f : 0.0f) - guling) * 0.08f;
     // dive_glide udah posisi rebah, jadi cukup ikut miring kamera
-    float target = ngebut ? pitch / 0.0174533f : laju * -12.0f;  // pelan: condong dikit
+    // ngebut: ikut kamera tapi dibatesin biar gak nyungsep. pelan: condong dikit
+    float derajat = pitch / 0.0174533f;
+    float target = g_gaya == NGEBUT ? (derajat < -20.0f ? -20.0f : derajat > 60.0f ? 60.0f : derajat) : laju * -20.0f;
     miring += (target - miring) * 0.12f;  // pelan-pelan biar halus
     native("SET_ENTITY_ROTATION", A(me), F(miring), F(guling), F(yaw / 0.0174533f), A(2), A(1));
 }
