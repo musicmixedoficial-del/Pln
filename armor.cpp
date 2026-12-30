@@ -27,7 +27,7 @@ static int native(const char* name, T... args) {
 
 static bool g_on = false;
 static int g_ketuk = 0;
-static int g_api[4] = {0, 0, 0, 0};
+static int g_api[8] = {0};  // dua lapis api per titik, gantian
 static int g_ekor[4] = {0, 0, 0, 0};  // semburan + jejak di kaki
 static bool g_pose = false, g_mendarat = false;
 static bool g_turun = false;  // klik lari = turun, klik lagi = rem
@@ -52,22 +52,24 @@ static void nos(int me) {
     if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
     const int tulang[4] = { 14201, 52301, 18905, 57005 };  // kaki kiri, kanan, tangan kiri, kanan
     ekor(me);  // asap tipis di kaki
-    // efek api bisa abis sendiri pas ngebut, jadi dinyalain ulang tiap 0,45 detik
-    static int segar = 0;
+    // Efek api bisa abis sendiri. Dua lapis disegerin gantian, jadi selalu ada yang nyala
+    static int segar = 0, lapis = 0;
     int skrg = native("GET_GAME_TIMER");
-    if (skrg - segar > 450) {
+    if (skrg - segar > 1000) {
         segar = skrg;
-        for (int& h : g_api) { if (h) native("STOP_PARTICLE_FX_LOOPED", A(h), A(0)); h = 0; }
+        lapis ^= 1;
+        for (int j = lapis * 4; j < lapis * 4 + 4; j++) { if (g_api[j]) native("STOP_PARTICLE_FX_LOOPED", A(g_api[j]), A(0)); g_api[j] = 0; }
     }
-    for (int i = 0; i < 4; i++) {
-        if (g_api[i] && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_api[i])) & 0xff)) {
-            native("SET_PARTICLE_FX_LOOPED_EVOLUTION", A(g_api[i]), S("throttle"), F(1.0f), A(0));
+    for (int j = 0; j < 8; j++) {
+        const int i = j % 4;
+        if (g_api[j] && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_api[j])) & 0xff)) {
+            native("SET_PARTICLE_FX_LOOPED_EVOLUTION", A(g_api[j]), S("throttle"), F(1.0f), A(0));
             // api gede pas ngebut
-            native("SET_PARTICLE_FX_LOOPED_SCALE", A(g_api[i]), F(i < 2 ? (g_boost ? 0.45f : 0.25f) : (g_boost ? 0.2f : 0.12f)));
+            native("SET_PARTICLE_FX_LOOPED_SCALE", A(g_api[j]), F(i < 2 ? (g_boost ? 0.45f : 0.25f) : (g_boost ? 0.2f : 0.12f)));
             continue;
         }
         native("USE_PARTICLE_FX_ASSET", S("core"));
-        g_api[i] = native("START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE", S("ent_sht_flame"), A(me), F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(90.0f), F(0.0f),
+        g_api[j] = native("START_PARTICLE_FX_LOOPED_ON_ENTITY_BONE", S("ent_sht_flame"), A(me), F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(90.0f), F(0.0f),
                           A(native("GET_PED_BONE_INDEX", A(me), A(tulang[i]))), F(i < 2 ? (g_boost ? 0.45f : 0.25f) : (g_boost ? 0.2f : 0.12f)), A(0), A(0), A(0));  // ukuran NOS (kaki : tangan)
     }
 }
@@ -687,7 +689,10 @@ EXPORT void luvhub_plugin_tick() {
     // api nyala cuma pas di udara, atau lagi mau lepas landas
     nos(me);  // selama terbang api nyala terus, diem atau pelan juga
     // Lari = saklar turun. Lompat juga ngerem
-    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff) g_turun = !g_turun;
+    static int diklik = 0;
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(21)) & 0xff) { g_turun = !g_turun; diklik = now; }
+    // tombol "nempel": klik kedua kebaca sebagai dilepas (lama abis klik pertama) = rem
+    if ((native("IS_DISABLED_CONTROL_JUST_RELEASED", A(0), A(21)) & 0xff) && now - diklik > 600) g_turun = false;
     if (analog(22) > 0.5f) g_turun = false;
     if (g_turun && tinggi < 3.5f) g_mendarat = true;  // udah deket tanah = mendarat
 
