@@ -703,8 +703,8 @@ EXPORT void luvhub_plugin_tick() {
 
     float maju = -analog(31) * (g_boost ? 70.0f : 45.0f);
     float naik = (analog(22) - analog(21)) * 15.0f;  // tahan lompat = naik, lari = turun
-    // nengok bawah dikit (< 20 derajat) = tetep terbang datar, bukan turun
-    if (pitch < 0.0f) pitch = pitch > -0.35f ? 0.0f : pitch + 0.35f;
+    // nengok bawah = tetep terbang datar. turun cuma pake tombol lari
+    if (pitch < 0.0f) pitch = 0.0f;
     const float mau[3] = { -sinf(yaw) * cosf(pitch) * maju, cosf(yaw) * cosf(pitch) * maju, sinf(pitch) * maju + naik };
     static float v[3] = {0, 0, 0};
     static int terakhir = 0;
