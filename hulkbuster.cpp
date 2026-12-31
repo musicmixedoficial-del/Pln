@@ -25,7 +25,7 @@ static int native(const char* name, T... args) {
 #include <initializer_list>
 
 // Tombol sama kayak Iron Man
-static const int T_UBAH = 27;   // HP: transform / balik
+static const int T_UBAH = 27;   // HP: tahan 3 detik = transform / balik
 static const int T_GANTI = 25;  // bidik: ganti jurus
 static const int T_PAKAI = 24;  // serang: pakai jurus
 static const int T_ANGKAT = 23; // masuk kendaraan: angkat / lempar
@@ -36,8 +36,10 @@ static const char* RAUNG = "rcmfanatic1celebrate";
 static const char* ANGKAT = "anim@mp_player_intuppersurrender";
 
 enum { HANTAM, PETIR, RAUNGAN, LOMPAT, SERUDUK, JUMLAH };
-static const char* NAMA[JUMLAH] = { "HANTAM TANAH", "TEPUK PETIR", "RAUNGAN", "LOMPAT HULK", "SERUDUK" };
+static const char* NAMA[JUMLAH] = { "PALU HANTAM", "REPULSOR", "UNIBEAM", "LOMPAT ROKET", "SERUDUK" };
 
+static int g_tahan = 0, g_beam = 0, g_udaraSejak = 0;
+static bool g_kunci = false;  // HP harus dilepas dulu sebelum transform lagi
 static bool g_hulk = false, g_mauUbah = false, g_diUdara = false;
 static int g_modelAsli = 0, g_batasUbah = 0, g_jurus = 0, g_mobil = 0;
 static int g_aksi = -1, g_waktuAksi = 0;  // ledakan yang nunggu animasi
@@ -151,11 +153,12 @@ static void pose(int me, int gaya) {
     }
     g_pose = true;
 }
+
 // Animasi bawaan game: berubah (pamer otot) dan jongkok ala superhero
 static const char* BERUBAH = "anim@mp_player_intupperkarate_chops";  // dari MK47.ini
 static const char* JONGKOK = "amb@medic@standing@kneel@base";
 static const char* BANGUN = "get_up@directional@movement@from_knees@action";
-static int g_berubah = 0, g_lepas = 0;  // waktu selesai animasi
+static int g_lepas = 0;  // waktu selesai animasi
 
 static void mainkan(int me, const char* dict, const char* nama, int lama) {
     if (native("HAS_ANIM_DICT_LOADED", S(dict)) & 0xff)
@@ -226,6 +229,26 @@ static float angka(const char* nama, int ent) {
 static int g_sibuk = 0, g_dash = 0;  // lagi animasi jurus / lagi melesat
 static bool g_lompat = false;        // lagi LOMPAT HULK, jangan auto terbang
 
+static void ptfx(const char* nama, const float* p, float skala) {
+    native("REQUEST_NAMED_PTFX_ASSET", S("core"));
+    if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
+    native("USE_PARTICLE_FX_ASSET", S("core"));
+    native("START_PARTICLE_FX_NON_LOOPED_AT_COORD", S(nama), F(p[0]), F(p[1]), F(p[2]), F(0.0f), F(0.0f), F(0.0f), F(skala), A(0), A(0), A(0));
+}
+
+// Superhero landing: debu, hantaman, kamera getar
+static void hantam(int me) {
+    float p[3];
+    const uint64_t in[] = { A(me), A(1) };
+    if (!vektor("GET_ENTITY_COORDS", in, 2, p)) return;
+    p[2] -= 1.0f;
+    ptfx("veh_sub_crush", p, 4.0f);
+    ptfx("ent_amb_stoner_landing", p, 4.0f);
+    native("SHAKE_GAMEPLAY_CAM", S("LARGE_EXPLOSION_SHAKE"), F(0.4f));
+}
+
+static void mainkan(int me, const char* dict, const char* nama, int lama);
+
 static void terbang(int me, int now) {
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(0));
     for (int c : {21, 22}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
@@ -257,7 +280,7 @@ static void terbang(int me, int now) {
     else if (dorong < -0.25f) gaya = MUNDUR;
     else if (analog(22) > 0.5f) gaya = NAIK;
     g_nembak = g_mobil != 0;
-    if (now >= g_sibuk) pose(me, gaya);  // jangan timpa animasi jurus
+    if (now >= g_sibuk) pose(me, gaya);  // sama kayak Iron Man, kecuali pas animasi jurus
     else g_gaya = -1;
 
     // Mendarat: abis lompat 2x, atau tahan lari pas udah deket tanah
@@ -281,7 +304,10 @@ static void terbang(int me, int now) {
     if (tinggi < 2.0f && g_mendarat) {
         native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
         matikan(me);
+        hantam(me);
         suara("Hit_1", "LONG_PLAYER_SWITCH_SOUNDS");
+        mainkan(me, BANGUN, "getup_r_0", 1200);  // mendarat terus bangkit
+        g_diUdara = false;  // jangan ledakan dobel
         return;
     }
     if (g_mendarat) {
@@ -362,6 +388,17 @@ static void boom(int me, float x, float y) {
     native("ADD_EXPLOSION", F(p[0]), F(p[1]), F(p[2]), A(7), F(1.0f), A(1), A(0), F(1.0f));
 }
 
+// sinar unibeam dari dada
+static void sinar(int me) {
+    float a[3], b[3];
+    const uint64_t dada[] = { A(me), F(0.0f), F(0.6f), F(0.5f) };
+    const uint64_t ujung[] = { A(me), F(0.0f), F(18.0f), F(0.2f) };
+    if (!vektor("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", dada, 4, a) || !vektor("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", ujung, 4, b)) return;
+    for (int i = -2; i <= 2; i++)
+        native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + i * 0.04f), F(b[0]), F(b[1]), F(b[2] + i * 0.04f), A(150), A(220), A(255), A(255));
+    native("DRAW_LIGHT_WITH_RANGE", F(a[0]), F(a[1]), F(a[2]), A(150), A(220), A(255), F(6.0f), F(8.0f));
+}
+
 static void dorong(int me, float maju, float naik) {
     float f[3];
     const uint64_t in[] = { A(me) };
@@ -394,12 +431,59 @@ static void angkat(int me) {
            F(0.0f), F(0.0f), F(2.2f), F(0.0f), F(0.0f), F(90.0f), A(0), A(0), A(0), A(0), A(2), A(1));
 }
 
+// ===== LOMPAT ROKET: jongkok -> meluncur -> diem di langit -> nukik -> hantam =====
+static int g_roket = 0, g_roketSejak = 0;  // 0 = gak aktif
+
+static void tahap(int t, int now) { g_roket = t; g_roketSejak = now; }
+
+static void roket(int me, int now) {
+    const int lama = now - g_roketSejak;
+    const float hadap = angka("GET_ENTITY_HEADING", me), r = hadap * 0.0174533f;
+    native("DISABLE_CONTROL_ACTION", A(0), A(21), A(1));
+    native("DISABLE_CONTROL_ACTION", A(0), A(22), A(1));
+    if (g_roket == 1) {  // ancang-ancang
+        if (lama < 500) return;
+        native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
+        native("SHAKE_GAMEPLAY_CAM", S("LARGE_EXPLOSION_SHAKE"), F(0.3f));
+        suara("Hit", "RESPAWN_ONLINE_SOUNDSET");
+        tahap(2, now);
+        return;
+    }
+    native("SET_ENTITY_HAS_GRAVITY", A(me), A(0));
+    g_nembak = false;
+    g_boost = g_roket != 3;  // api gede pas meluncur & nukik
+    nos(me);
+    if (g_roket == 2) {  // naik
+        pose(me, NAIK);
+        native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(45.0f));
+        if (lama > 900) tahap(3, now);
+    } else if (g_roket == 3) {  // diem di langit
+        pose(me, DIAM);
+        native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
+        if (lama > 500) tahap(4, now);
+    } else {  // nukik
+        pose(me, NGEBUT);
+        native("SET_ENTITY_ROTATION", A(me), F(-35.0f), F(0.0f), F(hadap), A(2), A(1));
+        native("SET_ENTITY_VELOCITY", A(me), F(-sinf(r) * 25.0f), F(cosf(r) * 25.0f), F(-45.0f));
+        const bool sampai = angka("GET_ENTITY_HEIGHT_ABOVE_GROUND", me) < 3.0f || (lama > 300 && !ya("IS_ENTITY_IN_AIR", me));
+        if (!sampai && lama < 5000) return;
+        native("SET_ENTITY_VELOCITY", A(me), F(0.0f), F(0.0f), F(0.0f));
+        native("SET_ENTITY_ROTATION", A(me), F(0.0f), F(0.0f), F(hadap), A(2), A(1));
+        matikan(me);
+        g_roket = 0;
+        g_diUdara = false;
+        hantam(me);
+        boom(me, 4.0f, 0.0f); boom(me, -4.0f, 0.0f); boom(me, 0.0f, 4.0f); boom(me, 0.0f, -4.0f);
+        mainkan(me, JONGKOK, "base", 700);
+    }
+}
+
 static void pakai(int me, int now) {
     int jeda = 400;
     if (g_jurus == HANTAM) main_anim(me, TINJU, "ground_attack_on_spot", 900, 0);
-    else if (g_jurus == PETIR) main_anim(me, TEPUK, "slow_clap", 900, 0);
-    else if (g_jurus == RAUNGAN) { main_anim(me, RAUNG, "celebrate", 1800, 0); jeda = 600; }
-    else if (g_jurus == LOMPAT) { dorong(me, 25.0f, 30.0f); return; }  // hantam pas mendarat
+    else if (g_jurus == PETIR) { main_anim(me, ANGKAT, "idle_a_fp", 700, 0); jeda = 300; }
+    else if (g_jurus == RAUNGAN) { main_anim(me, RAUNG, "celebrate", 1500, 0); jeda = 600; g_beam = now + 900; }
+    else if (g_jurus == LOMPAT) { if (g_on) matikan(me); mainkan(me, JONGKOK, "base", 600); tahap(1, now); return; }
     else { main_anim(me, TINJU, "heavy_punch_a", 900, 0); dorong(me, 35.0f, 1.0f); jeda = 350; }
     g_aksi = g_jurus;
     g_waktuAksi = now + jeda;
@@ -407,7 +491,8 @@ static void pakai(int me, int now) {
 
 // balikin efek hulk (dipakai pas balik normal & unload)
 static void normal(int me) {
-    if (g_on) matikan(me);
+    if (g_on || g_roket) matikan(me);
+    g_roket = 0;
     lepasMobil(me, 0.0f);
     g_hulk = g_lompat = false;
     g_lepas = g_ketuk = 0;
@@ -420,6 +505,8 @@ static void normal(int me) {
     native("RESET_PED_MOVEMENT_CLIPSET", A(me), F(0.25f));
     native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(native("PLAYER_ID")), F(1.0f));
 }
+
+static void tulis(const char* t);
 
 // ganti model, dicoba tiap frame sampai modelnya kebaca
 static void ubah(int now) {
@@ -439,7 +526,7 @@ static void ubah(int now) {
 static void tulis(const char* t) {
     native("SET_TEXT_FONT", A(4));
     native("SET_TEXT_SCALE", F(0.5f), F(0.5f));
-    native("SET_TEXT_COLOUR", A(120), A(255), A(120), A(230));
+    native("SET_TEXT_COLOUR", A(255), A(190), A(40), A(230));
     native("BEGIN_TEXT_COMMAND_DISPLAY_TEXT", S("STRING"));
     native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", S(t));
     native("END_TEXT_COMMAND_DISPLAY_TEXT", F(0.42f), F(0.92f), A(0));
@@ -452,7 +539,9 @@ EXPORT bool luvhub_plugin_init() {
     g_hulk = g_mauUbah = false;
     g_jurus = g_mobil = 0;
     g_on = g_lompat = g_diUdara = false;
-    g_berubah = g_lepas = g_ketuk = g_sibuk = g_dash = 0;
+    g_tahan = g_beam = g_udaraSejak = g_lepas = g_ketuk = g_sibuk = g_dash = 0;
+    g_kunci = false;
+    g_roket = 0;
     g_aksi = -1;
     return g_call != nullptr;
 }
@@ -461,16 +550,38 @@ EXPORT void luvhub_plugin_tick() {
     if (!g_call) return;
     int now = native("GET_GAME_TIMER");
     native("DISABLE_CONTROL_ACTION", A(0), A(T_UBAH), A(1));
-    for (const char* d : { BERUBAH, JONGKOK }) native("REQUEST_ANIM_DICT", S(d));
-    if (ditekan(T_UBAH) && !g_berubah && !g_mauUbah) {
-        int p = native("PLAYER_PED_ID");
-        if (g_on) matikan(p);
-        mainkan(p, BERUBAH, "enter_fp", 1200);
-        g_berubah = now + 1200;
-        suara("FocusIn", "HintCamSounds");
+    native("REQUEST_ANIM_DICT", S(JONGKOK));
+    native("REQUEST_ANIM_DICT", S(BANGUN));
+    bool pencet = native("IS_DISABLED_CONTROL_PRESSED", A(0), A(T_UBAH)) & 0xff;
+    if (!pencet) { g_tahan = 0; g_kunci = false; }
+    else if (!g_kunci && !g_mauUbah) {
+        if (!g_tahan) g_tahan = now;
+        int lama = now - g_tahan;
+        if (lama > 300) {  // ketuk biasa gak ngapa-ngapain
+            char teks[48];
+            snprintf(teks, sizeof(teks), "%s %d%%", g_hulk ? "LEPAS HULKBUSTER" : "HULKBUSTER", lama >= 3000 ? 100 : lama / 30);
+            tulis(teks);
+        }
+        if (lama >= 3000) {
+            g_tahan = 0;
+            g_kunci = true;
+            int p = native("PLAYER_PED_ID");
+            if (g_on) matikan(p);
+            mainkan(p, JONGKOK, "base", 800);
+            g_mauUbah = true;
+            g_batasUbah = now + 5000;
+            suara("FocusIn", "HintCamSounds");
+        }
     }
-    if (g_berubah && now >= g_berubah) { g_berubah = 0; g_mauUbah = true; g_batasUbah = now + 5000; }
-    if (g_mauUbah) ubah(now);
+    if (g_mauUbah) {
+        bool sebelum = g_hulk;
+        ubah(now);
+        if (sebelum != g_hulk) {  // beneran ganti
+            native("SHAKE_GAMEPLAY_CAM", S("LARGE_EXPLOSION_SHAKE"), F(0.4f));
+            native("ANIMPOSTFX_PLAY", S("SuccessMichael"), A(1000), A(0));
+            suara("Hit_1", "LONG_PLAYER_SWITCH_SOUNDS");
+        }
+    }
     if (!g_hulk) return;
 
     int me = native("PLAYER_PED_ID"), pl = native("PLAYER_ID");
@@ -481,12 +592,30 @@ EXPORT void luvhub_plugin_tick() {
     native("SET_SUPER_JUMP_THIS_FRAME", A(pl));
     native("SET_EXPLOSIVE_MELEE_THIS_FRAME", A(pl));
     native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(pl), F(1.49f));
+    // lari = langkah lebar, tangan ngayun, tiap injakan berat
+    const bool lari = !g_on && !g_roket && !ya("IS_ENTITY_IN_AIR", me) && (ya("IS_PED_RUNNING", me) || ya("IS_PED_SPRINTING", me) ||
+        ((native("IS_CONTROL_PRESSED", A(0), A(21)) & 0xff) && fabsf(analog(30)) + fabsf(analog(31)) > 0.5f));
+    // berdiri & jalan = gaya armor balistik (kaki ngangkang, tangan ngebuka), cadangannya gaya berotot
+    native("REQUEST_ANIM_SET", S("anim_group_move_ballistic"));
     native("REQUEST_ANIM_SET", S("move_m@muscle@a"));
-    if (native("HAS_ANIM_SET_LOADED", S("move_m@muscle@a")) & 0xff)
-        native("SET_PED_MOVEMENT_CLIPSET", A(me), S("move_m@muscle@a"), F(0.25f));
+    const char* gayaBadan = (native("HAS_ANIM_SET_LOADED", S("anim_group_move_ballistic")) & 0xff) ? "anim_group_move_ballistic" : "move_m@muscle@a";
+    if (lari) {
+        native("RESET_PED_MOVEMENT_CLIPSET", A(me), F(0.25f));
+        native("SET_PED_MOVE_RATE_OVERRIDE", A(me), F(0.9f));  // agak lambat biar kerasa berat
+        static int injak = 0;
+        float kaki[3];
+        if (now - injak > 330 && posisi(me, kaki)) {
+            injak = now;
+            kaki[2] -= 1.0f;
+            ptfx("ent_amb_stoner_landing", kaki, 1.2f);
+            native("SHAKE_GAMEPLAY_CAM", S("SMALL_EXPLOSION_SHAKE"), F(0.08f));
+        }
+    } else if (native("HAS_ANIM_SET_LOADED", S(gayaBadan)) & 0xff)
+        native("SET_PED_MOVEMENT_CLIPSET", A(me), S(gayaBadan), F(0.25f));
 
     if (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) {
         lepasMobil(me, 0.0f);
+        if (g_roket) { matikan(me); g_roket = 0; }
         g_diUdara = false;
         g_aksi = -1;
         return;
@@ -496,6 +625,8 @@ EXPORT void luvhub_plugin_tick() {
     float aku[3];
     if (g_mobil || (posisi(me, aku) && native("GET_CLOSEST_VEHICLE", F(aku[0]), F(aku[1]), F(aku[2]), F(7.0f), A(0), A(127))))
         native("DISABLE_CONTROL_ACTION", A(0), A(T_ANGKAT), A(1));
+
+    if (g_roket) { roket(me, now); return; }
 
     // lompat 2x cepat = terbang / mendarat
     if (ditekan(22)) {
@@ -539,26 +670,27 @@ EXPORT void luvhub_plugin_tick() {
         if (ditekan(T_PAKAI) && g_aksi < 0) {
             pakai(me, now);
             g_sibuk = now + 900;
-            if (g_jurus == LOMPAT) { g_lompat = true; g_dash = now + 600; }
             if (g_jurus == SERUDUK) g_dash = now + 350;
         }
     }
 
     // mendarat = otomatis hantam
     bool udara = ya("IS_ENTITY_IN_AIR", me);
-    if (g_diUdara && !udara) { main_anim(me, TINJU, "ground_attack_on_spot", 900, 0); boom(me, 0.0f, 1.5f); }
+    if (udara && !g_diUdara) g_udaraSejak = now;
+    if (g_diUdara && !udara && !g_on && (g_lompat || now - g_udaraSejak > 900)) { main_anim(me, TINJU, "ground_attack_on_spot", 900, 0); boom(me, 0.0f, 1.5f); }
     g_diUdara = udara;
     if (!udara && now >= g_dash) g_lompat = false;
 
     if (g_aksi >= 0 && now >= g_waktuAksi) {
         if (g_aksi == HANTAM) boom(me, 0.0f, 1.5f);
-        else if (g_aksi == PETIR) boom(me, 0.0f, 5.0f);
+        else if (g_aksi == PETIR) boom(me, 0.0f, 12.0f);
         else if (g_aksi == SERUDUK) boom(me, 0.0f, 2.0f);
-        else { boom(me, 5.0f, 0.0f); boom(me, -5.0f, 0.0f); boom(me, 0.0f, 5.0f); boom(me, 0.0f, -5.0f); }
+        else { boom(me, 0.0f, 6.0f); boom(me, 0.0f, 11.0f); boom(me, 0.0f, 16.0f); }
         native("SHAKE_GAMEPLAY_CAM", S("LARGE_EXPLOSION_SHAKE"), F(0.6f));
         g_aksi = -1;
     }
-    tulis(NAMA[g_jurus]);
+    if (now < g_beam) sinar(me);
+    if (!g_tahan) tulis(NAMA[g_jurus]);
     if (g_on) terbang(me, now);
 }
 
