@@ -1009,7 +1009,9 @@ EXPORT void luvhub_plugin_tick() {
     // Tahan lari = turun terus, lepas = melayang lagi
     g_turun = g_on && !naikTahan && (native("IS_DISABLED_CONTROL_PRESSED", A(0), A(21)) & 0xff);
     if (g_turun) g_mendarat = false;
-    tulis("V26", 0.02f, 0.94f, 0.35f);
+    char cek[64];
+    snprintf(cek, sizeof(cek), "V27 melayang:%d loncat:%d", siap(MELAYANG.dict), siap("iron_man_loncat"));
+    tulis(cek, 0.02f, 0.94f, 0.35f);
 
     // Terbang + tombol masuk kendaraan = hantam tanah, meledak
     if (!g_mobil && !g_orang) {
