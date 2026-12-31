@@ -118,7 +118,7 @@ static bool siap(const char* d) {
     native("REQUEST_ANIM_DICT", S(d));
     return native("HAS_ANIM_DICT_LOADED", S(d)) & 0xff;
 }
-static const Lapis MELAYANG = { "iron_man_melayang", "iron_man_melayang" };
+static const Lapis MELAYANG = { "melayang_ironman", "iron_man_melayang" };
 static bool g_layang = false;  // anim melayang lagi jalan
 
 static void pose(int me, int gaya) {
@@ -901,7 +901,7 @@ EXPORT void luvhub_plugin_tick() {
             g_sampai = 0;
             if (g_on) g_mendarat = true;  // turun dulu, baru mati
             else if (!g_lepas) {  // ancang-ancang
-                if (siap("iron_man_loncat")) { mainkan(me, "iron_man_loncat", "iron_man_loncat", 1000); g_lepas = now + 420; }
+                if (siap("loncat_ironman")) { mainkan(me, "loncat_ironman", "iron_man_loncat", 1000); g_lepas = now + 420; }
                 else { mainkan(me, JONGKOK, "base", 600); g_lepas = now + 600; }
             }
         } else g_ketuk = now;
@@ -920,7 +920,7 @@ EXPORT void luvhub_plugin_tick() {
     skin();
     me = native("PLAYER_PED_ID");  // id ped berubah abis ganti model
     if (g_suit) {
-        siap("iron_man_loncat");  // load duluan
+        siap("loncat_ironman");  // load duluan
         siap(MELAYANG.dict);
         native("SET_ENTITY_INVINCIBLE", A(me), A(1));
         native("SET_EXPLOSIVE_AMMO_THIS_FRAME", A(pl));
@@ -1010,7 +1010,7 @@ EXPORT void luvhub_plugin_tick() {
     g_turun = g_on && !naikTahan && (native("IS_DISABLED_CONTROL_PRESSED", A(0), A(21)) & 0xff);
     if (g_turun) g_mendarat = false;
     char cek[64];
-    snprintf(cek, sizeof(cek), "V27 melayang:%d loncat:%d", siap(MELAYANG.dict), siap("iron_man_loncat"));
+    snprintf(cek, sizeof(cek), "V28 melayang:%d loncat:%d", siap(MELAYANG.dict), siap("loncat_ironman"));
     tulis(cek, 0.02f, 0.94f, 0.35f);
 
     // Terbang + tombol masuk kendaraan = hantam tanah, meledak
