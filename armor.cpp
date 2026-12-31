@@ -114,27 +114,7 @@ static void main_lapis(int me, const Lapis& l, int flag) {
         native("TASK_PLAY_ANIM", A(me), S(l.dict), S(l.klip), F(3.0f), F(-3.0f), A(-1), A(flag), F(0.0f), A(0), A(0), A(0));
 }
 
-static bool siap(const char* d) {
-    native("REQUEST_ANIM_DICT", S(d));
-    return native("HAS_ANIM_DICT_LOADED", S(d)) & 0xff;
-}
-static const Lapis MELAYANG = { "melayang_ironman", "iron_man_melayang" };
-static bool g_layang = false;  // anim melayang lagi jalan
-
 static void pose(int me, int gaya) {
-    const bool layang = gaya == DIAM && siap(MELAYANG.dict);  // ycd gak ada = pose lama
-    if (g_layang && !layang) native("STOP_ANIM_TASK", A(me), S(MELAYANG.dict), S(MELAYANG.klip), F(3.0f));
-    g_layang = layang;
-    if (layang) {
-        if (g_gaya >= 0) {
-            native("STOP_ANIM_TASK", A(me), S(BADAN[g_gaya].dict), S(BADAN[g_gaya].klip), F(3.0f));
-            native("STOP_ANIM_TASK", A(me), S(TANGAN[g_gaya].dict), S(TANGAN[g_gaya].klip), F(3.0f));
-        }
-        g_gaya = -1;
-        main_lapis(me, MELAYANG, 1);
-        g_pose = true;
-        return;
-    }
     native("REQUEST_ANIM_DICT", S(BADAN[gaya].dict));
     native("REQUEST_ANIM_DICT", S(TANGAN[gaya].dict));
     if (!(native("HAS_ANIM_DICT_LOADED", S(BADAN[gaya].dict)) & 0xff) || !(native("HAS_ANIM_DICT_LOADED", S(TANGAN[gaya].dict)) & 0xff)) return;
@@ -226,7 +206,6 @@ static void matikan(int me) {
     if (g_pose) native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     g_pose = false;
     g_gaya = -1;
-    g_layang = false;
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(1));
 }
 
@@ -763,8 +742,8 @@ static void tulis(const char* t, float x, float y, float skala) {
 
 // lingkaran dari titik-titik kecil. putar = geser sudut, bolong = tiap titik ke-n dilewat
 static void cincin(float cx, float cy, float r, float rasio, int n, float putar, int bolong, float tebal, int cr, int cg, int cb, int ca) {
-    for (int i = 0; i < n; i++) {
-        if (bolong && i % bolong == 0) continue;
+    for (int i = 0; i < n; i += 2) {  // separuh titik biar enteng di HP
+        if (bolong && (i / 2) % bolong == 0) continue;
         float t = putar + i * 6.2831853f / n;
         kotak(cx + cosf(t) * r / rasio, cy + sinf(t) * r, tebal / rasio, tebal, cr, cg, cb, ca);
     }
@@ -825,29 +804,14 @@ static void hud(int me) {
     tulis(teks, 0.825f, 0.16f, 0.32f);
 }
 
-// Idle diem Iron Man (iron_man_idle.ycd): cuma pas pake armor, di darat, gak ngapa-ngapain
-static bool g_idle = false;
-static void idleDiem(int me, int now) {
-    static int terakhirGerak = 0;
-    const char* D = "iron_man_idle";
-    bool sibuk = !g_suit || g_on || g_berubah || g_lepas || g_anim || g_mobil || g_orang || g_magnet
-        || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) || (native("IS_PED_RAGDOLL", A(me)) & 0xff);
-    for (int c : { 30, 31 })  // analog gerak, lewat 0.15 = lagi jalan
-        if ((native("GET_CONTROL_NORMAL", A(0), A(c)) & 0x7fffffff) > 0x3e19999a) sibuk = true;
-    for (int c : { 21, 22, 23, 24, 25 })  // lari, lompat, naik kendaraan, serang, bidik
-        if (native("IS_DISABLED_CONTROL_PRESSED", A(0), A(c)) & 0xff) sibuk = true;
-    if (sibuk) {
-        terakhirGerak = now;
-        if (g_idle) native("STOP_ANIM_TASK", A(me), S(D), S(D), F(4.0f));
-        g_idle = false;
-        return;
+// Pose idle Iron Man: dua tangan agak kebuka, lewat IK (panggil tiap frame)
+static void tanganIdle(int me) {
+    for (int k = 0; k < 2; k++) {  // 0 = kiri, 1 = kanan
+        float t[3];
+        const uint64_t in[] = { A(me), F(k ? 0.45f : -0.45f), F(0.08f), F(-0.15f) };
+        if (vektor("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", in, 4, t))
+            native("SET_IK_TARGET", A(me), A(k ? 4 : 3), A(0), A(0), F(t[0]), F(t[1]), F(t[2]), A(0), A(300), A(300));
     }
-    if (now - terakhirGerak < 700) return;  // tunggu bener-bener diem
-    native("REQUEST_ANIM_DICT", S(D));
-    if (!(native("HAS_ANIM_DICT_LOADED", S(D)) & 0xff)) return;
-    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(D), S(D), A(3)) & 0xff))
-        native("TASK_PLAY_ANIM", A(me), S(D), S(D), F(4.0f), F(-4.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
-    g_idle = true;
 }
 
 EXPORT bool luvhub_plugin_init() {
@@ -855,7 +819,9 @@ EXPORT bool luvhub_plugin_init() {
     if (!lib) return false;
     g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
     g_on = g_suit = false;
-    g_berubah = g_lepas = 0;
+    g_berubah = g_lepas = g_ketuk = 0;
+    g_pose = g_mendarat = g_turun = g_boost = false;
+    g_gaya = -1;
     g_anim = nullptr;
     g_sasaran = g_kenaPada = g_jedaTinju = g_apiTinju = 0;
     g_pilih = g_tembak = g_sinar = g_mobil = g_magnet = 0;
@@ -887,6 +853,9 @@ EXPORT void luvhub_plugin_tick() {
         g_berubah = 0;
         g_suit = !g_suit;
         if (!g_suit) {
+            if (g_on) matikan(me);  // jangan sampe melayang tanpa armor
+            g_lepas = 0;
+            g_ketuk = 0;
             native("SET_ENTITY_INVINCIBLE", A(me), A(0));
             kebalMati(me);
             native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(native("PLAYER_ID")), F(1.0f));
@@ -900,10 +869,7 @@ EXPORT void luvhub_plugin_tick() {
             g_ketuk = 0;
             g_sampai = 0;
             if (g_on) g_mendarat = true;  // turun dulu, baru mati
-            else if (!g_lepas) {  // ancang-ancang
-                if (siap("loncat_ironman")) { mainkan(me, "loncat_ironman", "iron_man_loncat", 1000); g_lepas = now + 420; }
-                else { mainkan(me, JONGKOK, "base", 600); g_lepas = now + 600; }
-            }
+            else if (!g_lepas) { mainkan(me, JONGKOK, "base", 600); g_lepas = now + 600; }  // ancang-ancang
         } else g_ketuk = now;
     }
     if (g_ketuk && now - g_ketuk >= 600) {
@@ -920,8 +886,6 @@ EXPORT void luvhub_plugin_tick() {
     skin();
     me = native("PLAYER_PED_ID");  // id ped berubah abis ganti model
     if (g_suit) {
-        siap("loncat_ironman");  // load duluan
-        siap(MELAYANG.dict);
         native("SET_ENTITY_INVINCIBLE", A(me), A(1));
         native("SET_EXPLOSIVE_AMMO_THIS_FRAME", A(pl));
         native("SET_EXPLOSIVE_MELEE_THIS_FRAME", A(pl));
@@ -955,7 +919,9 @@ EXPORT void luvhub_plugin_tick() {
         if ((native("IS_PED_IN_PARACHUTE_FREE_FALL", A(me)) & 0xff) || native("GET_PED_PARACHUTE_STATE", A(me)) > 0)
             native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     } else { g_magnet = 0; stopTembak(me); lepasMobil(me, 0.0f); lepasOrang(me); }
-    idleDiem(me, now);
+    // idle di tanah: berdiri diem pake armor
+    if (g_suit && !g_on && !g_berubah && !g_lepas && !g_anim && !g_mobil && !g_orang &&
+        !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) && angka("GET_ENTITY_SPEED", me) < 0.2f) tanganIdle(me);
     if (!g_on || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
 
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(0));
@@ -1009,9 +975,7 @@ EXPORT void luvhub_plugin_tick() {
     // Tahan lari = turun terus, lepas = melayang lagi
     g_turun = g_on && !naikTahan && (native("IS_DISABLED_CONTROL_PRESSED", A(0), A(21)) & 0xff);
     if (g_turun) g_mendarat = false;
-    char cek[64];
-    snprintf(cek, sizeof(cek), "V28 melayang:%d loncat:%d", siap(MELAYANG.dict), siap("loncat_ironman"));
-    tulis(cek, 0.02f, 0.94f, 0.35f);
+    tulis("V32", 0.02f, 0.94f, 0.35f);
 
     // Terbang + tombol masuk kendaraan = hantam tanah, meledak
     if (!g_mobil && !g_orang) {
@@ -1077,6 +1041,18 @@ EXPORT void luvhub_plugin_tick() {
     if (now - terakhir > 200) v[0] = v[1] = v[2] = 0;  // baru mulai terbang
     terakhir = now;
     for (int i = 0; i < 3; i++) v[i] += (mau[i] - v[i]) * (i == 2 && mau[2] == 0.0f ? 0.3f : 0.08f);  // rem turun lebih pakem  // makin kecil makin licin
+    // tahan lari = jatuh (mulai 2 m/s, nambah 9.8 m/s tiap detik, mentok 40), lepas = berhenti
+    static int mulaiTurun = 0;
+    if (g_turun) {
+        static int frameTurun = 0;  // abis mendarat / jeda, hitung dari awal lagi
+        if (!mulaiTurun || now - frameTurun > 200) mulaiTurun = now;
+        frameTurun = now;
+        const float cepat = 2.0f + 9.8f * (now - mulaiTurun) / 1000.0f;
+        v[2] = -(cepat > 40.0f ? 40.0f : cepat);
+    } else if (mulaiTurun) {
+        mulaiTurun = 0;
+        v[2] = 0.0f;
+    }
     // jarak ke apa pun di bawah (atap juga, bukan cuma tanah)
     float pos[3] = {0, 0, 0}, titik[3];
     if (posisi(me, pos)) {
@@ -1099,7 +1075,10 @@ EXPORT void luvhub_plugin_tick() {
     float batas = (2.5f - tinggi) * (tinggi < 2.5f ? 3.0f : 1.2f);
     if (v[2] < batas) v[2] = batas;
     if (native("IS_PED_RAGDOLL", A(me)) & 0xff) native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
-    native("SET_ENTITY_VELOCITY", A(me), F(v[0]), F(v[1]), F(v[2]));
+    // diem di udara: badan naik turun pelan, gak kaku
+    const bool diam = fabsf(maju) < 1.0f && !naikTahan && !g_turun;
+    const float ayun = diam ? sinf(now * 0.0022f) * 0.3f : 0.0f;
+    native("SET_ENTITY_VELOCITY", A(me), F(v[0]), F(v[1]), F(v[2] + ayun));
 
     // Diem = tegak. Ngebut = badan rebah, kepala di depan (ikut naik/nukik kamera)
     static float miring = 0;
@@ -1112,7 +1091,9 @@ EXPORT void luvhub_plugin_tick() {
     if (rendah && target < 0.0f) target = 0.0f;
     if (g_turun && g_boost && !rendah) target = -30.0f;  // nukik dikit pas turun ngebut
     miring += (target - miring) * 0.12f;  // pelan-pelan biar halus
-    native("SET_ENTITY_ROTATION", A(me), F(miring), F(guling), F(yaw / 0.0174533f), A(2), A(1));
+    if (diam && !g_nembak) tanganIdle(me);
+    const float goyang = diam ? sinf(now * 0.0013f) * 2.5f : 0.0f;
+    native("SET_ENTITY_ROTATION", A(me), F(miring), F(guling + goyang), F(yaw / 0.0174533f), A(2), A(1));
 }
 
 EXPORT void luvhub_plugin_unload() {
