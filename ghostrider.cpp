@@ -87,15 +87,14 @@ static void rantai(const float* a, const float* b) {
     if (sampai != g_rantaiSampai) { g_nRantai = 0; g_rantaiSampai = sampai; }
     if (g_nRantai < 16) memcpy(g_ujung[g_nRantai++], b, sizeof(float) * 3);
 }
+static void garis(const float* a, const float* b);
 static void gambarRantai(int me, int now) {
     if (now >= g_rantaiSampai) return;
     float a[3];
     const uint64_t in[] = { A(me), A(57005), F(0.0f), F(0.0f), F(0.0f) };
     if (!vektor("GET_PED_BONE_COORDS", in, 5, a)) return;
     for (int n = 0; n < g_nRantai; n++) {
-        const float* b = g_ujung[n];
-        for (int i = -2; i <= 2; i++)
-            native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + i * 0.015f), F(b[0]), F(b[1]), F(b[2] + i * 0.015f), A(255), A(120 + i * 30), A(0), A(255));
+        garis(a, g_ujung[n]);
     }
 }
 static void dorong(int ent, const float* dari, const float* ke, float laju) {
@@ -120,8 +119,29 @@ static int sekitar(int me, float radius, int* hasil) {
     return k;
 }
 static void garis(const float* a, const float* b) {
-    for (int i = -2; i <= 2; i++)
-        native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + i * 0.015f), F(b[0]), F(b[1]), F(b[2] + i * 0.015f), A(255), A(120 + i * 30), A(0), A(255));
+    float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+    float pj = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (pj < 0.01f) return;
+    int n = (int)(pj / 0.13f) + 1;
+    if (n > 40) n = 40;
+    float u[3] = { d[0] / pj, d[1] / pj, d[2] / pj };
+    float s[3] = { -u[1], u[0], 0.0f };  // arah samping
+    float ps = sqrtf(s[0] * s[0] + s[1] * s[1]);
+    if (ps < 0.01f) { s[0] = 1.0f; s[1] = 0.0f; ps = 1.0f; }
+    s[0] /= ps; s[1] /= ps;
+    float t[3] = { u[1] * s[2] - u[2] * s[1], u[2] * s[0] - u[0] * s[2], u[0] * s[1] - u[1] * s[0] };
+    for (int k = 0; k < n; k++) {
+        const float* sisi = (k % 2) ? t : s;  // selang-seling biar saling ngait
+        float q[4][3];
+        for (int i = 0; i < 3; i++) {
+            float awal = a[i] + d[i] * (k - 0.15f) / n, akhir = a[i] + d[i] * (k + 1.15f) / n, tengah = (awal + akhir) * 0.5f;
+            q[0][i] = awal; q[1][i] = tengah + sisi[i] * 0.045f; q[2][i] = akhir; q[3][i] = tengah - sisi[i] * 0.045f;
+        }
+        for (int e = 0; e < 4; e++) {
+            const float *x = q[e], *y = q[(e + 1) % 4];
+            native("DRAW_LINE", F(x[0]), F(x[1]), F(x[2]), F(y[0]), F(y[1]), F(y[2]), A(k % 2 ? 255 : 150), A(k % 2 ? 120 : 75), A(35), A(255));
+        }
+    }
 }
 // lingkaran rantai, naik = beda tinggi awal ke akhir (jadi spiral)
 static void lilit(const float* pusat, float radius, float z, float naik, float putar) {
@@ -183,11 +203,37 @@ static void auraRantai(int me, int now) {
     if (g_modeRantai) {
         lilit(p, 0.55f, -0.7f, 0.6f, now * 0.004f);
         lilit(p, 0.60f, -0.1f, 0.6f, -now * 0.005f);
-        for (int id : {57005, 18905})  // juntai dari dua tangan
-            if (tulang(me, id, tangan)) { float bawah[3] = { tangan[0] + sinf(now * 0.004f) * 0.3f, tangan[1], p[2] - 0.95f }; garis(tangan, bawah); }
+        float depan[3];
+        const uint64_t in[] = { A(me) };
+        if (tulang(me, 57005, tangan) && vektor("GET_ENTITY_FORWARD_VECTOR", in, 1, depan)) {
+            static int jedaBara = 0;
+            bool bara = now >= jedaBara;
+            if (bara) jedaBara = now + 220;
+            float lalu[3] = { tangan[0], tangan[1], tangan[2] }, titik[3];
+            for (int i = 1; i <= 8; i++) {
+                float mundur = i * 0.35f, liuk = sinf(now * 0.006f - i * 0.9f) * 0.05f * i;
+                titik[0] = tangan[0] - depan[0] * mundur - depan[1] * liuk;
+                titik[1] = tangan[1] - depan[1] * mundur + depan[0] * liuk;
+                float turun = i < 3 ? i / 3.0f : 1.0f;  // jatuh ke tanah terus nyeret
+                titik[2] = tangan[2] + (p[2] - 0.93f - tangan[2]) * turun;
+                garis(lalu, titik);
+                if (bara && i % 2 == 0) ptfx("exp_grd_molotov", titik, 0.12f);
+                memcpy(lalu, titik, sizeof(lalu));
+            }
+        }
     }
     if (!g_dimensi) return;
     int t = now - g_dimensi;
+    if (t >= 2000 && t < 3500) {
+        float panjang = (t - 2000) * 0.008f;
+        if (panjang > 4.0f) panjang = 4.0f;
+        for (int i = 0; i < 18; i++) {
+            float z = 1.0f - (i + 0.5f) / 9.0f, r = sqrtf(1.0f - z * z), sudut = i * 2.39996f + t * 0.001f;
+            float ujung[3] = { p[0] + cosf(sudut) * r * panjang, p[1] + sinf(sudut) * r * panjang, p[2] + 0.2f + z * panjang };
+            garis(p, ujung);
+            if ((t / 200) % 3 == i % 3) ptfx("exp_grd_molotov", ujung, 0.15f);
+        }
+    }
     if (t < 3500) {  // rantai makin banyak, makin lebar, muter makin kenceng
         float lebar = 1.0f + t * 0.0015f;
         for (int i = 0; i < 1 + t / 600; i++)
@@ -282,7 +328,6 @@ static void skin(int now) {
     native("SET_MODEL_AS_NO_LONGER_NEEDED", A(g_tuju));
     int me = native("PLAYER_PED_ID");
     native("SET_PED_DEFAULT_COMPONENT_VARIATION", A(me));
-    if (g_on && g_tuju == native("GET_HASH_KEY", S("ghostrid"))) native("SET_PED_COMPONENT_VARIATION", A(me), A(1), A(0), A(0), A(0));  // tengkorak ada di slot topeng
     g_tuju = 0;
 }
 
@@ -295,8 +340,7 @@ static void berubah(int me, int now) {
     g_modeRantai = false;
     g_korban = g_pegang = g_dimensi = 0;
     int sekarang = native("GET_ENTITY_MODEL", A(me));
-    int gr = native("GET_HASH_KEY", S("GhostRider(Modern)"));  // skin baru, cadangan: yang lama
-    if (!(native("IS_MODEL_IN_CDIMAGE", A(gr)) & 0xff)) gr = native("GET_HASH_KEY", S("ghostrid"));
+    int gr = native("GET_HASH_KEY", S("ghostbleber"));  // skin dari dlc_ghostbleber.rpf
     if (g_on && sekarang != gr && (native("IS_MODEL_IN_CDIMAGE", A(gr)) & 0xff)) { g_asli = sekarang; g_tuju = gr; }
     else if (!g_on && g_asli && sekarang == gr) g_tuju = g_asli;
     g_gantiSampai = now + 5000;
@@ -560,8 +604,8 @@ EXPORT void luvhub_plugin_tick() {
 
     // cek sementara: 1 = model kebaca game, 0 = gak ada. Hapus kalo udah beres
     auto ada = [](const char* m) { return native("IS_MODEL_IN_CDIMAGE", A(native("GET_HASH_KEY", S(m)))) & 0xff; };
-    char cek[64];
-    snprintf(cek, sizeof(cek), "baru:%d lama:%d rantai:%d", ada("GhostRider(Modern)"), ada("ghostrid"), ada("gr_chain_large"));
+    char cek[32];
+    snprintf(cek, sizeof(cek), "skin:%d rantai:%d", ada("ghostbleber"), ada("gr_chain_large"));
     tulis(cek, 0.5f, 0.86f, 0.4f);
 }
 
