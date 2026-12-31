@@ -1,0 +1,361 @@
+// Ghost Rider: 20 jurus. Plugin berdiri sendiri
+#include <stdint.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <dlfcn.h>
+
+#define EXPORT extern "C" __attribute__((visibility("default")))
+
+typedef bool (*CallNative)(const char*, const uint64_t*, int, uint64_t*);
+static CallNative g_call = nullptr;
+
+static uint64_t A(int v)   { return (uint64_t)(int64_t)v; }
+static uint64_t F(float v) { uint32_t b; __builtin_memcpy(&b, &v, 4); return b; }
+static uint64_t S(const char* s) { return (uint64_t)(uintptr_t)s; }
+
+template <typename... T>
+static int native(const char* name, T... args) {
+    const uint64_t in[] = { args..., 0 };
+    uint64_t out[8] = {0};
+    if (!g_call || !g_call(name, in, (int)sizeof...(args), out)) return 0;
+    return (int)out[0];
+}
+
+#include <math.h>
+#include <initializer_list>
+
+static bool vektor(const char* nama, const uint64_t* in, int n, float* v) {
+    uint64_t out[8] = {0};
+    if (!g_call(nama, in, n, out)) return false;
+    for (int i = 0; i < 3; i++) memcpy(&v[i], &out[i], 4);
+    return true;
+}
+static bool posisi(int ent, float* p) {
+    const uint64_t in[] = { A(ent), A(1) };
+    return vektor("GET_ENTITY_COORDS", in, 2, p);
+}
+static int g_kenaEnt = 0;
+static bool kena(int me, const float* a, const float* b, float* titik) {
+    int h = native("START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", F(a[0]), F(a[1]), F(a[2]), F(b[0]), F(b[1]), F(b[2]), A(-1), A(me), A(7));
+    uint64_t hit = 0, ent = 0, ujung[3] = {0}, normal[3] = {0};
+    int status = native("GET_SHAPE_TEST_RESULT", A(h), (uint64_t)(uintptr_t)&hit, (uint64_t)(uintptr_t)ujung,
+                        (uint64_t)(uintptr_t)normal, (uint64_t)(uintptr_t)&ent);
+    if (status != 2 || !(hit & 0xff)) return false;
+    for (int i = 0; i < 3; i++) memcpy(&titik[i], &ujung[i], 4);
+    g_kenaEnt = (int)ent;
+    return true;
+}
+static void ptfx(const char* nama, const float* p, float skala) {
+    native("REQUEST_NAMED_PTFX_ASSET", S("core"));
+    if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
+    native("USE_PARTICLE_FX_ASSET", S("core"));
+    native("START_PARTICLE_FX_NON_LOOPED_AT_COORD", S(nama), F(p[0]), F(p[1]), F(p[2]), F(0.0f), F(0.0f), F(0.0f), F(skala), A(0), A(0), A(0));
+}
+static void tulis(const char* t, float x, float y, float skala) {
+    native("SET_TEXT_FONT", A(4));
+    native("SET_TEXT_SCALE", F(skala), F(skala));
+    native("SET_TEXT_COLOUR", A(210), A(235), A(255), A(230));
+    native("BEGIN_TEXT_COMMAND_DISPLAY_TEXT", S("STRING"));
+    native("ADD_TEXT_COMPONENT_SUBSTRING_PLAYER_NAME", S(t));
+    native("END_TEXT_COMMAND_DISPLAY_TEXT", F(x), F(y), A(0));
+}
+
+static const char* JURUS[] = {"Aura Api", "Motor Neraka", "Jejak Api", "Naik Tembok", "Jalan di Air", "Cambuk Api",
+    "Tarik Orang", "Tarik Mobil", "Puteran Rantai", "Ayun Rantai", "Rantai Meledak", "Tatapan Penebusan", "Napas Api",
+    "Bola Api", "Tinju Api", "Hantam Tanah", "Hujan Api", "Mobil Neraka", "Amukan"};  // + Berubah = 20
+static const int JUMLAH = sizeof(JURUS) / sizeof(JURUS[0]);
+static bool g_on = false, g_aura = false, g_jejak = false, g_tembok = false, g_air = false, g_amuk = false;
+static int g_pilih = 0, g_asli = 0, g_gantiSampai = 0, g_tuju = 0, g_apiKepala = 0, g_motor = 0, g_motorSampai = 0, g_jeda = 0, g_jedaApi = 0;
+
+static void ledak(const float* p, int jenis) {
+    native("ADD_EXPLOSION", F(p[0]), F(p[1]), F(p[2]), A(jenis), F(g_amuk ? 3.0f : 1.0f), A(1), A(0), F(0.4f), A(0));
+}
+static void api(const float* p) { native("START_SCRIPT_FIRE", F(p[0]), F(p[1]), F(p[2]), A(3), A(0)); }
+static void rantai(const float* a, const float* b) {
+    for (int i = -2; i <= 2; i++)
+        native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + i * 0.015f), F(b[0]), F(b[1]), F(b[2] + i * 0.015f), A(255), A(120 + i * 30), A(0), A(255));
+}
+static void dorong(int ent, const float* dari, const float* ke, float laju) {
+    float x = ke[0] - dari[0], y = ke[1] - dari[1], z = ke[2] - dari[2];
+    float j = sqrtf(x * x + y * y + z * z) + 0.01f;
+    native("SET_ENTITY_VELOCITY", A(ent), F(x / j * laju), F(y / j * laju), F(z / j * laju + 4.0f));
+}
+static void hajar(int ped, int damage) {
+    native("SET_PED_TO_RAGDOLL", A(ped), A(3000), A(3000), A(0), A(0), A(0), A(0));
+    native("APPLY_DAMAGE_TO_PED", A(ped), A(g_amuk ? damage * 3 : damage), A(1), A(0));
+}
+static int sekitar(int me, float radius, int* hasil) {
+    uint64_t daftar[34] = {16};
+    int n = native("GET_PED_NEARBY_PEDS", A(me), (uint64_t)(uintptr_t)daftar, A(-1)), k = 0;
+    float a[3], b[3];
+    if (!posisi(me, a)) return 0;
+    for (int i = 0; i < n && i < 16; i++) {
+        int ped = (int)daftar[i + 1];
+        if (!ped || ped == me || !posisi(ped, b)) continue;
+        if ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]) < radius * radius) hasil[k++] = ped;
+    }
+    return k;
+}
+static void buangApi() {
+    if (g_apiKepala) native("STOP_PARTICLE_FX_LOOPED", A(g_apiKepala), A(0));
+    g_apiKepala = 0;
+}
+static void kebal(int me, int v) {
+    native("SET_ENTITY_PROOFS", A(me), A(v), A(v), A(v), A(v), A(v), A(v), A(v), A(v));
+    native("SET_PED_CAN_RAGDOLL", A(me), A(!v));
+}
+
+static void berubah(int me, int now);
+
+// ===== Urutan berubah: jongkok pegang kepala -> badan ke belakang + darah -> api =====
+static const char* SAKIT = "amb@code_human_cower@male@base";
+static const char* NGAMUK = "anim@mp_fm_event@intro";
+static int g_mulai = 0, g_fase = 0, g_bara = 0, g_percik = 0;
+
+static void diTulang(int me, int tulang, const char* efek, float skala) {
+    float b[3];
+    const uint64_t in[] = { A(me), A(tulang), F(0.0f), F(0.0f), F(0.0f) };
+    if (vektor("GET_PED_BONE_COORDS", in, 5, b)) ptfx(efek, b, skala);
+}
+static void main_anim(int me, const char* dict, const char* klip) {
+    native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(4.0f), F(-4.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
+}
+
+static float g_hadap = 0;
+static void tegak(int me) {
+    native("FREEZE_ENTITY_POSITION", A(me), A(0));
+    native("SET_ENTITY_ROTATION", A(me), F(0.0f), F(0.0f), F(g_hadap), A(2), A(1));
+}
+
+// true = lagi proses berubah
+static bool proses(int me, int now) {
+    if (!g_mulai) return false;
+    int t = now - g_mulai;
+    for (int c : {21, 22, 23, 24, 25, 30, 31, 140, 141, 142}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
+    if (g_fase == 0) { g_fase = 1; main_anim(me, SAKIT, "base"); }
+    else if (g_fase == 1 && t > 1600) {
+        g_fase = 2;
+        main_anim(me, NGAMUK, "beast_transform");
+        native("APPLY_PED_BLOOD", A(me), A(3), F(0.0f), F(0.0f), F(0.0f), S("wound_sheet"));
+        native("APPLY_PED_BLOOD", A(me), A(4), F(0.0f), F(0.0f), F(0.0f), S("wound_sheet"));
+    }
+    if (g_fase == 2) {  // badan dicondongin jauh ke belakang, pelan-pelan sampe 55 derajat
+        float miring = (t - 1600) * 0.09f;
+        if (miring > 55.0f) miring = 55.0f;
+        native("FREEZE_ENTITY_POSITION", A(me), A(1));
+        native("SET_ENTITY_ROTATION", A(me), F(miring), F(0.0f), F(g_hadap), A(2), A(1));
+    } else {
+        const uint64_t in[] = { A(me) };
+        uint64_t out[8] = {0};
+        if (g_call("GET_ENTITY_HEADING", in, 1, out)) memcpy(&g_hadap, &out[0], 4);
+    }
+    if (now >= g_percik) {
+        g_percik = now + 180;
+        if (g_fase == 1 || g_fase == 2) { diTulang(me, 18905, "ent_sht_blood", 0.6f); diTulang(me, 57005, "ent_sht_blood", 0.6f); }
+        if (g_fase == 2) { diTulang(me, 31086, "exp_grd_molotov", 0.35f); diTulang(me, 24818, "exp_grd_molotov", 0.5f); }
+    }
+    if (t > 3800) {
+        g_mulai = 0;
+        tegak(me);
+        native("CLEAR_PED_TASKS", A(me));
+        berubah(me, now);
+        g_bara = now + 2500;  // api kuning oren sisa berubah, abis itu padam
+    }
+    return true;
+}
+
+// ganti model: dicoba tiap frame sampe ke-load (maks 5 detik)
+static void skin(int now) {
+    if (!g_tuju) return;
+    if (now > g_gantiSampai) { g_tuju = 0; return; }
+    native("REQUEST_MODEL", A(g_tuju));
+    if (!(native("HAS_MODEL_LOADED", A(g_tuju)) & 0xff)) return;
+    native("SET_PLAYER_MODEL", A(native("PLAYER_ID")), A(g_tuju));
+    native("SET_MODEL_AS_NO_LONGER_NEEDED", A(g_tuju));
+    int me = native("PLAYER_PED_ID");
+    native("SET_PED_DEFAULT_COMPONENT_VARIATION", A(me));
+    if (g_on) native("SET_PED_COMPONENT_VARIATION", A(me), A(1), A(0), A(0), A(0));  // tengkorak ada di slot topeng
+    g_tuju = 0;
+}
+
+static void berubah(int me, int now) {
+    g_on = !g_on;
+    buangApi();
+    kebal(me, g_on);
+    g_aura = g_on;
+    g_jejak = g_tembok = g_air = g_amuk = false;
+    int sekarang = native("GET_ENTITY_MODEL", A(me)), gr = native("GET_HASH_KEY", S("ghostrid"));
+    if (g_on && sekarang != gr && (native("IS_MODEL_IN_CDIMAGE", A(gr)) & 0xff)) { g_asli = sekarang; g_tuju = gr; }
+    else if (!g_on && g_asli && sekarang == gr) g_tuju = g_asli;
+    g_gantiSampai = now + 5000;
+    float p[3];
+    if (posisi(me, p)) ptfx("exp_grd_molotov", p, 1.5f);
+    native("PLAY_SOUND_FRONTEND", A(-1), S("FocusIn"), S("HintCamSounds"), A(1));
+}
+
+static void jurus(int me, int now) {
+    float aku[3], cam[3], rot[3], t[3];
+    const uint64_t urut[] = { A(2) };
+    if (!posisi(me, aku) || !vektor("GET_GAMEPLAY_CAM_COORD", urut, 0, cam) || !vektor("GET_GAMEPLAY_CAM_ROT", urut, 1, rot)) return;
+    float p = rot[0] * 0.0174533f, y = rot[2] * 0.0174533f;
+    float maju[3] = { -sinf(y) * cosf(p), cosf(y) * cosf(p), sinf(p) };
+    for (int i = 0; i < 3; i++) t[i] = cam[i] + maju[i] * 60.0f;
+    float jauh[3] = { t[0], t[1], t[2] };
+    g_kenaEnt = 0;
+    if (!kena(me, cam, jauh, t)) memcpy(t, jauh, sizeof(t));
+    bool orang = g_kenaEnt && (native("IS_ENTITY_A_PED", A(g_kenaEnt)) & 0xff);
+    bool mobil = g_kenaEnt && (native("IS_ENTITY_A_VEHICLE", A(g_kenaEnt)) & 0xff);
+    int ped[16], n;
+    g_jeda = now + 500;
+    switch (g_pilih) {
+    case 0: g_aura = !g_aura; if (!g_aura) buangApi(); break;
+    case 1: g_motorSampai = now + 5000; break;
+    case 2: g_jejak = !g_jejak; break;
+    case 3: g_tembok = !g_tembok; break;
+    case 4: g_air = !g_air; break;
+    case 5: rantai(aku, t); if (orang) hajar(g_kenaEnt, 60); break;
+    case 6: if (orang) { rantai(aku, t); hajar(g_kenaEnt, 5); dorong(g_kenaEnt, t, aku, 22.0f); } break;
+    case 7: if (mobil) { rantai(aku, t); dorong(g_kenaEnt, t, aku, 20.0f); } break;
+    case 8:
+        n = sekitar(me, 10.0f, ped);
+        for (int i = 0; i < n; i++) { float b[3]; if (posisi(ped[i], b)) { rantai(aku, b); hajar(ped[i], 40); dorong(ped[i], aku, b, 18.0f); } }
+        break;
+    case 9: rantai(aku, t); dorong(me, aku, t, 40.0f); break;
+    case 10: rantai(aku, t); ledak(t, 4); break;
+    case 11: if (orang) { api(t); native("START_ENTITY_FIRE", A(g_kenaEnt)); hajar(g_kenaEnt, 500); } break;
+    case 12:
+        for (int i = 2; i <= 8; i += 2) {
+            float b[3] = { aku[0] + maju[0] * i, aku[1] + maju[1] * i, aku[2] + 0.5f + maju[2] * i };
+            ptfx("exp_grd_molotov", b, 0.5f);
+        }
+        if (orang) native("START_ENTITY_FIRE", A(g_kenaEnt));
+        g_jeda = now + 200;
+        break;
+    case 13: ledak(t, 3); break;
+    case 14:
+        n = sekitar(me, 3.0f, ped);
+        if (n) { float b[3]; if (posisi(ped[0], b)) { hajar(ped[0], 80); native("START_ENTITY_FIRE", A(ped[0])); dorong(ped[0], aku, b, 25.0f); ptfx("exp_grd_molotov", b, 1.0f); } }
+        break;
+    case 15:
+        for (int i = 0; i < 8; i++) { float b[3] = { aku[0] + cosf(i * 0.785f) * 5.0f, aku[1] + sinf(i * 0.785f) * 5.0f, aku[2] - 0.8f }; ledak(b, 3); }
+        g_jeda = now + 1500;
+        break;
+    case 16:
+        for (int i = 0; i < 10; i++) { float b[3] = { t[0] + rand() % 17 - 8, t[1] + rand() % 17 - 8, t[2] + 0.5f }; ledak(b, i % 2 ? 3 : 1); }
+        g_jeda = now + 2000;
+        break;
+    case 17:
+        if (mobil) {
+            native("SET_VEHICLE_COLOURS", A(g_kenaEnt), A(12), A(12));
+            native("SET_ENTITY_PROOFS", A(g_kenaEnt), A(0), A(1), A(1), A(0), A(0), A(0), A(0), A(0));
+            native("START_ENTITY_FIRE", A(g_kenaEnt));
+        }
+        break;
+    case 18: g_amuk = !g_amuk; break;
+    }
+}
+
+// efek yang jalan terus
+static void pasif(int me, int now) {
+    float p[3], v[3];
+    if (!posisi(me, p)) return;
+    if (g_aura && !(g_apiKepala && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_apiKepala)) & 0xff))) {
+        native("REQUEST_NAMED_PTFX_ASSET", S("core"));
+        if (native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff) {
+            native("USE_PARTICLE_FX_ASSET", S("core"));
+            g_apiKepala = native("START_PARTICLE_FX_LOOPED_ON_PED_BONE", S("ent_amb_torch_fire"), A(me), F(0.0f), F(0.0f), F(0.05f),
+                                 F(0.0f), F(0.0f), F(0.0f), A(31086), F(1.2f), A(0), A(0), A(0));
+        }
+    }
+    if (g_aura) native("DRAW_LIGHT_WITH_RANGE", F(p[0]), F(p[1]), F(p[2] + 0.8f), A(255), A(110), A(0), F(g_amuk ? 10.0f : 5.0f), F(g_amuk ? 15.0f : 6.0f));
+    native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(native("PLAYER_ID")), F(g_amuk ? 1.49f : 1.0f));
+
+    if (g_motorSampai) {  // panggil motor
+        int h = native("GET_HASH_KEY", S("sanctus"));
+        native("REQUEST_MODEL", A(h));
+        if (native("HAS_MODEL_LOADED", A(h)) & 0xff) {
+            g_motor = native("CREATE_VEHICLE", A(h), F(p[0]), F(p[1]), F(p[2]), F(0.0f), A(1), A(0), A(0));
+            native("SET_PED_INTO_VEHICLE", A(me), A(g_motor), A(-1));
+            native("SET_MODEL_AS_NO_LONGER_NEEDED", A(h));
+            ptfx("exp_grd_molotov", p, 1.5f);
+            g_motorSampai = 0;
+        } else if (now > g_motorSampai) g_motorSampai = 0;
+    }
+
+    int mobil = (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) ? native("GET_VEHICLE_PED_IS_IN", A(me), A(0)) : 0;
+    int badan = mobil ? mobil : me;
+    const uint64_t in[] = { A(badan) };
+    float depan[3];
+    if (!posisi(badan, p) || !vektor("GET_ENTITY_VELOCITY", in, 1, v) || !vektor("GET_ENTITY_FORWARD_VECTOR", in, 1, depan)) return;
+    if (g_jejak && now >= g_jedaApi && v[0] * v[0] + v[1] * v[1] > 9.0f) {
+        g_jedaApi = now + 150;
+        float b[3] = { p[0] - depan[0] * 2.0f, p[1] - depan[1] * 2.0f, p[2] - 0.7f };
+        api(b);
+    }
+    if (g_tembok && mobil) {
+        float ujung[3] = { p[0] + depan[0] * 2.5f, p[1] + depan[1] * 2.5f, p[2] }, kt[3];
+        if (kena(mobil, p, ujung, kt)) native("SET_ENTITY_VELOCITY", A(mobil), F(depan[0] * 3.0f), F(depan[1] * 3.0f), F(14.0f));
+    }
+    if (g_air) {
+        uint64_t tinggi[1] = {0};
+        float z;
+        if (native("GET_WATER_HEIGHT", F(p[0]), F(p[1]), F(p[2] + 2.0f), (uint64_t)(uintptr_t)tinggi) & 0xff) {
+            memcpy(&z, &tinggi[0], 4);
+            if (p[2] < z + 1.0f) native("SET_ENTITY_VELOCITY", A(badan), F(v[0]), F(v[1]), F((z + 1.0f - p[2]) * 6.0f));
+        }
+    }
+}
+
+EXPORT bool luvhub_plugin_init() {
+    void* lib = dlopen("libshv_ext.so", RTLD_NOW);
+    if (!lib) return false;
+    g_call = (CallNative)dlsym(lib, "luvhub_call_native_name");
+    g_on = g_aura = g_jejak = g_tembok = g_air = g_amuk = false;
+    g_pilih = g_asli = g_tuju = g_apiKepala = g_motorSampai = g_jeda = g_jedaApi = 0;
+    g_mulai = g_fase = g_bara = g_percik = 0;
+    return g_call != nullptr;
+}
+
+// HP (27) 2x = berubah. Bidik (25) = ganti jurus. Serang (24) = pake jurus
+EXPORT void luvhub_plugin_tick() {
+    if (!g_call) return;
+    int me = native("PLAYER_PED_ID"), now = native("GET_GAME_TIMER");
+    native("DISABLE_CONTROL_ACTION", A(0), A(27), A(1));
+    native("REQUEST_ANIM_DICT", S(SAKIT));
+    native("REQUEST_ANIM_DICT", S(NGAMUK));
+    native("REQUEST_NAMED_PTFX_ASSET", S("core"));
+    static int ketukPertama = 0;  // HP 2x dalam 0,6 detik = berubah / normal
+    bool dobel = false;
+    if (!g_mulai && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(27)) & 0xff)) {
+        dobel = ketukPertama && now - ketukPertama < 600;
+        ketukPertama = dobel ? 0 : now;
+    }
+    if (dobel) {
+        if (g_on) berubah(me, now);  // balik normal: langsung
+        else { g_mulai = now; g_fase = g_percik = 0; kebal(me, 1); }
+    }
+    if (proses(me, now)) return;
+    skin(now);
+    if (!g_on) return;
+    me = native("PLAYER_PED_ID");
+    kebal(me, 1);
+    for (int c : {24, 25, 140, 141, 142}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
+    if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(25)) & 0xff) g_pilih = (g_pilih + 1) % JUMLAH;
+    if (now >= g_jeda && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(24)) & 0xff)) jurus(me, now);
+    pasif(me, now);
+    if (now < g_bara && now >= g_percik) {
+        g_percik = now + 250;
+        diTulang(me, 24818, "exp_grd_molotov", 0.45f);
+    }
+    char teks[48];
+    snprintf(teks, sizeof(teks), "%d. %s", g_pilih + 1, JURUS[g_pilih]);
+    tulis(teks, 0.5f, 0.9f, 0.5f);
+}
+
+EXPORT void luvhub_plugin_unload() {
+    if (!g_call) return;
+    buangApi();
+    if (g_mulai) tegak(native("PLAYER_PED_ID"));
+    if (g_on) kebal(native("PLAYER_PED_ID"), 0);
+}
