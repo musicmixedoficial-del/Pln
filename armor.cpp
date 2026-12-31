@@ -114,7 +114,27 @@ static void main_lapis(int me, const Lapis& l, int flag) {
         native("TASK_PLAY_ANIM", A(me), S(l.dict), S(l.klip), F(3.0f), F(-3.0f), A(-1), A(flag), F(0.0f), A(0), A(0), A(0));
 }
 
+static bool siap(const char* d) {
+    native("REQUEST_ANIM_DICT", S(d));
+    return native("HAS_ANIM_DICT_LOADED", S(d)) & 0xff;
+}
+static const Lapis MELAYANG = { "iron_man_melayang", "iron_man_melayang" };
+static bool g_layang = false;  // anim melayang lagi jalan
+
 static void pose(int me, int gaya) {
+    const bool layang = gaya == DIAM && siap(MELAYANG.dict);  // ycd gak ada = pose lama
+    if (g_layang && !layang) native("STOP_ANIM_TASK", A(me), S(MELAYANG.dict), S(MELAYANG.klip), F(3.0f));
+    g_layang = layang;
+    if (layang) {
+        if (g_gaya >= 0) {
+            native("STOP_ANIM_TASK", A(me), S(BADAN[g_gaya].dict), S(BADAN[g_gaya].klip), F(3.0f));
+            native("STOP_ANIM_TASK", A(me), S(TANGAN[g_gaya].dict), S(TANGAN[g_gaya].klip), F(3.0f));
+        }
+        g_gaya = -1;
+        main_lapis(me, MELAYANG, 1);
+        g_pose = true;
+        return;
+    }
     native("REQUEST_ANIM_DICT", S(BADAN[gaya].dict));
     native("REQUEST_ANIM_DICT", S(TANGAN[gaya].dict));
     if (!(native("HAS_ANIM_DICT_LOADED", S(BADAN[gaya].dict)) & 0xff) || !(native("HAS_ANIM_DICT_LOADED", S(TANGAN[gaya].dict)) & 0xff)) return;
@@ -206,6 +226,7 @@ static void matikan(int me) {
     if (g_pose) native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     g_pose = false;
     g_gaya = -1;
+    g_layang = false;
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(1));
 }
 
@@ -804,6 +825,31 @@ static void hud(int me) {
     tulis(teks, 0.825f, 0.16f, 0.32f);
 }
 
+// Idle diem Iron Man (iron_man_idle.ycd): cuma pas pake armor, di darat, gak ngapa-ngapain
+static bool g_idle = false;
+static void idleDiem(int me, int now) {
+    static int terakhirGerak = 0;
+    const char* D = "iron_man_idle";
+    bool sibuk = !g_suit || g_on || g_berubah || g_lepas || g_anim || g_mobil || g_orang || g_magnet
+        || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) || (native("IS_PED_RAGDOLL", A(me)) & 0xff);
+    for (int c : { 30, 31 })  // analog gerak, lewat 0.15 = lagi jalan
+        if ((native("GET_CONTROL_NORMAL", A(0), A(c)) & 0x7fffffff) > 0x3e19999a) sibuk = true;
+    for (int c : { 21, 22, 23, 24, 25 })  // lari, lompat, naik kendaraan, serang, bidik
+        if (native("IS_DISABLED_CONTROL_PRESSED", A(0), A(c)) & 0xff) sibuk = true;
+    if (sibuk) {
+        terakhirGerak = now;
+        if (g_idle) native("STOP_ANIM_TASK", A(me), S(D), S(D), F(4.0f));
+        g_idle = false;
+        return;
+    }
+    if (now - terakhirGerak < 700) return;  // tunggu bener-bener diem
+    native("REQUEST_ANIM_DICT", S(D));
+    if (!(native("HAS_ANIM_DICT_LOADED", S(D)) & 0xff)) return;
+    if (!(native("IS_ENTITY_PLAYING_ANIM", A(me), S(D), S(D), A(3)) & 0xff))
+        native("TASK_PLAY_ANIM", A(me), S(D), S(D), F(4.0f), F(-4.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
+    g_idle = true;
+}
+
 EXPORT bool luvhub_plugin_init() {
     void* lib = dlopen("libshv_ext.so", RTLD_NOW);
     if (!lib) return false;
@@ -854,7 +900,10 @@ EXPORT void luvhub_plugin_tick() {
             g_ketuk = 0;
             g_sampai = 0;
             if (g_on) g_mendarat = true;  // turun dulu, baru mati
-            else if (!g_lepas) { mainkan(me, JONGKOK, "base", 600); g_lepas = now + 600; }  // ancang-ancang
+            else if (!g_lepas) {  // ancang-ancang
+                if (siap("iron_man_loncat")) { mainkan(me, "iron_man_loncat", "iron_man_loncat", 1000); g_lepas = now + 420; }
+                else { mainkan(me, JONGKOK, "base", 600); g_lepas = now + 600; }
+            }
         } else g_ketuk = now;
     }
     if (g_ketuk && now - g_ketuk >= 600) {
@@ -871,6 +920,8 @@ EXPORT void luvhub_plugin_tick() {
     skin();
     me = native("PLAYER_PED_ID");  // id ped berubah abis ganti model
     if (g_suit) {
+        siap("iron_man_loncat");  // load duluan
+        siap(MELAYANG.dict);
         native("SET_ENTITY_INVINCIBLE", A(me), A(1));
         native("SET_EXPLOSIVE_AMMO_THIS_FRAME", A(pl));
         native("SET_EXPLOSIVE_MELEE_THIS_FRAME", A(pl));
@@ -904,6 +955,7 @@ EXPORT void luvhub_plugin_tick() {
         if ((native("IS_PED_IN_PARACHUTE_FREE_FALL", A(me)) & 0xff) || native("GET_PED_PARACHUTE_STATE", A(me)) > 0)
             native("CLEAR_PED_TASKS_IMMEDIATELY", A(me));
     } else { g_magnet = 0; stopTembak(me); lepasMobil(me, 0.0f); lepasOrang(me); }
+    idleDiem(me, now);
     if (!g_on || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) return;
 
     native("SET_ENTITY_HAS_GRAVITY", A(me), A(0));
