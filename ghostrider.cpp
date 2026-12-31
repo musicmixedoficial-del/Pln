@@ -68,6 +68,8 @@ static const int JUMLAH = sizeof(JURUS) / sizeof(JURUS[0]);
 static bool g_on = false, g_aura = false, g_jejak = false, g_tembok = false, g_air = false, g_amuk = false;
 static int g_pilih = 0, g_asli = 0, g_gantiSampai = 0, g_tuju = 0, g_apiKepala = 0, g_motor = 0, g_motorSampai = 0, g_jeda = 0, g_jedaApi = 0;
 
+static int g_cast = 0, g_castJurus = 0, g_prop = 0, g_propHapus = 0;
+
 static void ledak(const float* p, int jenis) {
     native("ADD_EXPLOSION", F(p[0]), F(p[1]), F(p[2]), A(jenis), F(g_amuk ? 3.0f : 1.0f), A(1), A(0), F(0.4f), A(0));
 }
@@ -175,7 +177,7 @@ static void skin(int now) {
     native("SET_MODEL_AS_NO_LONGER_NEEDED", A(g_tuju));
     int me = native("PLAYER_PED_ID");
     native("SET_PED_DEFAULT_COMPONENT_VARIATION", A(me));
-    if (g_on) native("SET_PED_COMPONENT_VARIATION", A(me), A(1), A(0), A(0), A(0));  // tengkorak ada di slot topeng
+    if (g_on && g_tuju == native("GET_HASH_KEY", S("ghostrid"))) native("SET_PED_COMPONENT_VARIATION", A(me), A(1), A(0), A(0), A(0));  // tengkorak ada di slot topeng
     g_tuju = 0;
 }
 
@@ -185,7 +187,9 @@ static void berubah(int me, int now) {
     kebal(me, g_on);
     g_aura = g_on;
     g_jejak = g_tembok = g_air = g_amuk = false;
-    int sekarang = native("GET_ENTITY_MODEL", A(me)), gr = native("GET_HASH_KEY", S("ghostrid"));
+    int sekarang = native("GET_ENTITY_MODEL", A(me));
+    int gr = native("GET_HASH_KEY", S("GhostRider(Modern)"));  // skin baru, cadangan: yang lama
+    if (!(native("IS_MODEL_IN_CDIMAGE", A(gr)) & 0xff)) gr = native("GET_HASH_KEY", S("ghostrid"));
     if (g_on && sekarang != gr && (native("IS_MODEL_IN_CDIMAGE", A(gr)) & 0xff)) { g_asli = sekarang; g_tuju = gr; }
     else if (!g_on && g_asli && sekarang == gr) g_tuju = g_asli;
     g_gantiSampai = now + 5000;
@@ -272,7 +276,7 @@ static void pasif(int me, int now) {
     native("SET_RUN_SPRINT_MULTIPLIER_FOR_PLAYER", A(native("PLAYER_ID")), F(g_amuk ? 1.49f : 1.0f));
 
     if (g_motorSampai) {  // panggil motor
-        int h = native("GET_HASH_KEY", S("sanctus"));
+        int h = native("GET_HASH_KEY", S("daemon"));
         native("REQUEST_MODEL", A(h));
         if (native("HAS_MODEL_LOADED", A(h)) & 0xff) {
             g_motor = native("CREATE_VEHICLE", A(h), F(p[0]), F(p[1]), F(p[2]), F(0.0f), A(1), A(0), A(0));
@@ -314,7 +318,82 @@ EXPORT bool luvhub_plugin_init() {
     g_on = g_aura = g_jejak = g_tembok = g_air = g_amuk = false;
     g_pilih = g_asli = g_tuju = g_apiKepala = g_motorSampai = g_jeda = g_jedaApi = 0;
     g_mulai = g_fase = g_bara = g_percik = 0;
+    g_cast = g_prop = g_propHapus = 0;
     return g_call != nullptr;
+}
+
+// ===== Animasi (.ycd) dan prop dari dlc.rpf =====
+struct Gerak { const char* dict; const char* siap; const char* dict2; const char* lepas; int jeda; const char* prop; };
+#define MOB "mob100@silkteam"
+#define RANTAI "ghost_skill2", "chain_throw", nullptr, nullptr, 500, "gr_chain_large"
+static const Gerak GERAK[] = {  // urutan sama kayak JURUS
+    {}, {}, {}, {}, {},
+    { RANTAI },                                                        // cambuk
+    { RANTAI },                                                        // tarik orang
+    { RANTAI },                                                        // tarik mobil
+    { MOB, "forcethrow", nullptr, nullptr, 500, "gr_chain_giant" },    // puteran rantai
+    { RANTAI },                                                        // ayun
+    { "ghost_skill2", "chain_throw", nullptr, nullptr, 500, "gr_chain_colossal" },
+    { MOB, "crush_force", nullptr, nullptr, 700, nullptr },            // tatapan
+    { "ghost_s4_hold", "charge_start", "ghost_s4_release", "hellfire_release", 1200, "silk_fire_beam_fx_kiml" },
+    { MOB, "force_ball", nullptr, nullptr, 600, nullptr },             // bola api
+    { MOB, "push_forward", nullptr, nullptr, 350, nullptr },           // tinju
+    { MOB, "shockwaves", nullptr, nullptr, 600, nullptr },             // hantam tanah
+    { "ghost_skill4", "ghost_skill4_tahan", "ghost_skill4", "ghost_skill4_lepas", 1500, nullptr },  // hujan api
+    { MOB, "push_forward2", nullptr, nullptr, 500, nullptr },          // mobil neraka
+    {},
+};
+static_assert(sizeof(GERAK) / sizeof(GERAK[0]) == JUMLAH, "GERAK harus sama panjang");
+
+static void hapusProp() {
+    if (!g_prop) return;
+    uint64_t h[1] = { A(g_prop) };
+    native("DELETE_ENTITY", (uint64_t)(uintptr_t)h);
+    g_prop = 0;
+}
+static void muncul(int me, const char* model) {
+    int h = native("GET_HASH_KEY", S(model));
+    float p[3];
+    if (!(native("HAS_MODEL_LOADED", A(h)) & 0xff) || !posisi(me, p)) return;
+    hapusProp();
+    g_prop = native("CREATE_OBJECT", A(h), F(p[0]), F(p[1]), F(p[2]), A(0), A(0), A(0));
+    if (g_prop)  // nempel di tangan kanan
+        native("ATTACH_ENTITY_TO_ENTITY", A(g_prop), A(me), A(native("GET_PED_BONE_INDEX", A(me), A(57005))),
+               F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(0.0f), F(0.0f), A(0), A(0), A(0), A(0), A(2), A(1));
+}
+static void muat() {  // minta semua animasi & prop dari awal
+    for (const Gerak& g : GERAK) {
+        if (g.dict) native("REQUEST_ANIM_DICT", S(g.dict));
+        if (g.dict2) native("REQUEST_ANIM_DICT", S(g.dict2));
+        if (g.prop) native("REQUEST_MODEL", A(native("GET_HASH_KEY", S(g.prop))));
+    }
+}
+static void gerak(int me, const char* dict, const char* klip, int flag) {
+    if (native("HAS_ANIM_DICT_LOADED", S(dict)) & 0xff)
+        native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(8.0f), F(-4.0f), A(-1), A(flag), F(0.0f), A(0), A(0), A(0));
+}
+
+// serang -> animasi siap -> (jeda) -> efek jurus keluar
+static void pakai(int me, int now) {
+    const Gerak& g = GERAK[g_pilih];
+    if (!g.dict) { jurus(me, now); return; }
+    gerak(me, g.dict, g.siap, 2);
+    g_castJurus = g_pilih;
+    g_cast = now + g.jeda;
+    g_jeda = now + g.jeda + 600;
+}
+static void jalanCast(int me, int now) {
+    if (g_propHapus && now >= g_propHapus) { g_propHapus = 0; hapusProp(); native("CLEAR_PED_TASKS", A(me)); }
+    if (!g_cast || now < g_cast) return;
+    g_cast = 0;
+    const Gerak& g = GERAK[g_castJurus];
+    if (g.dict2) gerak(me, g.dict2, g.lepas, 0);
+    if (g.prop) muncul(me, g.prop);
+    int dipilih = g_pilih;
+    g_pilih = g_castJurus;
+    jurus(me, now);
+    g_pilih = dipilih;
+    g_propHapus = now + 900;
 }
 
 // HP (27) 2x = berubah. Bidik (25) = ganti jurus. Serang (24) = pake jurus
@@ -337,12 +416,14 @@ EXPORT void luvhub_plugin_tick() {
     }
     if (proses(me, now)) return;
     skin(now);
-    if (!g_on) return;
+    if (!g_on) { g_cast = g_propHapus = 0; hapusProp(); return; }
+    muat();
     me = native("PLAYER_PED_ID");
     kebal(me, 1);
     for (int c : {24, 25, 140, 141, 142}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
     if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(25)) & 0xff) g_pilih = (g_pilih + 1) % JUMLAH;
-    if (now >= g_jeda && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(24)) & 0xff)) jurus(me, now);
+    if (now >= g_jeda && !g_cast && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(24)) & 0xff)) pakai(me, now);
+    jalanCast(me, now);
     pasif(me, now);
     if (now < g_bara && now >= g_percik) {
         g_percik = now + 250;
@@ -356,6 +437,7 @@ EXPORT void luvhub_plugin_tick() {
 EXPORT void luvhub_plugin_unload() {
     if (!g_call) return;
     buangApi();
+    hapusProp();
     if (g_mulai) tegak(native("PLAYER_PED_ID"));
     if (g_on) kebal(native("PLAYER_PED_ID"), 0);
 }
