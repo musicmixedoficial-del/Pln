@@ -1,0 +1,46 @@
+name: Bikin YCD
+on: workflow_dispatch
+
+jobs:
+  bikin:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: dexyfex/CodeWalker
+          path: cw
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Bikin converter
+        shell: pwsh
+        run: |
+          mkdir tool
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net48</TargetFramework>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="..\cw\CodeWalker.Core\CodeWalker.Core.csproj" />
+            </ItemGroup>
+          </Project>
+          '@ | Set-Content tool\tool.csproj
+          @'
+          using System.IO;
+          using CodeWalker.GameFiles;
+          class P {
+            static void Main() {
+              var ycd = XmlYcd.GetYcd(File.ReadAllText("hulk_idle.ycd.xml"));
+              File.WriteAllBytes("hulk_idle.ycd", ycd.Save());
+            }
+          }
+          '@ | Set-Content tool\Program.cs
+      - name: Jalanin
+        run: dotnet run --project tool
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hulk_idle
+          path: hulk_idle.ycd
