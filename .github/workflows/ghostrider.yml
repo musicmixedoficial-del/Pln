@@ -1,0 +1,19 @@
+name: Build GhostRider.so
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ghostrider.cpp
+      - .github/workflows/ghostrider.yml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: |
+          $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++ -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -static-libstdc++ -Wl,-z,max-page-size=16384 ghostrider.cpp -o GhostRider.so -ldl -lm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GhostRider
+          path: GhostRider.so
