@@ -1,4 +1,4 @@
-// Ghost Rider: 20 jurus. Plugin berdiri sendiri
+// Ghost Rider: 24 jurus. Plugin berdiri sendiri
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
@@ -63,20 +63,40 @@ static void tulis(const char* t, float x, float y, float skala) {
 
 static const char* JURUS[] = {"Aura Api", "Motor Neraka", "Jejak Api", "Naik Tembok", "Jalan di Air", "Cambuk Api",
     "Tarik Orang", "Tarik Mobil", "Puteran Rantai", "Ayun Rantai", "Rantai Meledak", "Tatapan Penebusan", "Napas Api",
-    "Bola Api", "Tinju Api", "Hantam Tanah", "Hujan Api", "Mobil Neraka", "Amukan"};  // + Berubah = 20
+    "Bola Api", "Tinju Api", "Hantam Tanah", "Hujan Api", "Mobil Neraka", "Amukan",
+    "Mode Rantai", "Cekik Neraka", "Kendali Rantai", "Dimensi Rantai"};  // + Berubah = 24
 static const int JUMLAH = sizeof(JURUS) / sizeof(JURUS[0]);
 static bool g_on = false, g_aura = false, g_jejak = false, g_tembok = false, g_air = false, g_amuk = false;
 static int g_pilih = 0, g_asli = 0, g_gantiSampai = 0, g_tuju = 0, g_apiKepala = 0, g_motor = 0, g_motorSampai = 0, g_jeda = 0, g_jedaApi = 0;
 
 static int g_cast = 0, g_castJurus = 0, g_prop = 0, g_propHapus = 0;
+static bool g_modeRantai = false;
+static int g_korban = 0, g_pegang = 0, g_pegangMulai = 0, g_dimensi = 0;  // g_pegang: 0 kosong, 1 cekik, 2 kendali
 
 static void ledak(const float* p, int jenis) {
     native("ADD_EXPLOSION", F(p[0]), F(p[1]), F(p[2]), A(jenis), F(g_amuk ? 3.0f : 1.0f), A(1), A(0), F(0.4f), A(0));
 }
 static void api(const float* p) { native("START_SCRIPT_FIRE", F(p[0]), F(p[1]), F(p[2]), A(3), A(0)); }
+// DRAW_LINE cuma tampil 1 frame: rantai() nyimpen ujungnya, gambarRantai() gambar tiap frame
+static float g_ujung[16][3];
+static int g_nRantai = 0, g_rantaiSampai = 0;
+
 static void rantai(const float* a, const float* b) {
-    for (int i = -2; i <= 2; i++)
-        native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + i * 0.015f), F(b[0]), F(b[1]), F(b[2] + i * 0.015f), A(255), A(120 + i * 30), A(0), A(255));
+    (void)a;  // pangkalnya selalu tangan kanan
+    int sampai = native("GET_GAME_TIMER") + 900;
+    if (sampai != g_rantaiSampai) { g_nRantai = 0; g_rantaiSampai = sampai; }
+    if (g_nRantai < 16) memcpy(g_ujung[g_nRantai++], b, sizeof(float) * 3);
+}
+static void gambarRantai(int me, int now) {
+    if (now >= g_rantaiSampai) return;
+    float a[3];
+    const uint64_t in[] = { A(me), A(57005), F(0.0f), F(0.0f), F(0.0f) };
+    if (!vektor("GET_PED_BONE_COORDS", in, 5, a)) return;
+    for (int n = 0; n < g_nRantai; n++) {
+        const float* b = g_ujung[n];
+        for (int i = -2; i <= 2; i++)
+            native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + i * 0.015f), F(b[0]), F(b[1]), F(b[2] + i * 0.015f), A(255), A(120 + i * 30), A(0), A(255));
+    }
 }
 static void dorong(int ent, const float* dari, const float* ke, float laju) {
     float x = ke[0] - dari[0], y = ke[1] - dari[1], z = ke[2] - dari[2];
@@ -98,6 +118,91 @@ static int sekitar(int me, float radius, int* hasil) {
         if ((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]) + (b[2] - a[2]) * (b[2] - a[2]) < radius * radius) hasil[k++] = ped;
     }
     return k;
+}
+static void garis(const float* a, const float* b) {
+    for (int i = -2; i <= 2; i++)
+        native("DRAW_LINE", F(a[0]), F(a[1]), F(a[2] + i * 0.015f), F(b[0]), F(b[1]), F(b[2] + i * 0.015f), A(255), A(120 + i * 30), A(0), A(255));
+}
+// lingkaran rantai, naik = beda tinggi awal ke akhir (jadi spiral)
+static void lilit(const float* pusat, float radius, float z, float naik, float putar) {
+    float a[3], b[3];
+    for (int i = 0; i <= 20; i++) {
+        float s = putar + i * 0.314159f;
+        b[0] = pusat[0] + cosf(s) * radius;
+        b[1] = pusat[1] + sinf(s) * radius;
+        b[2] = pusat[2] + z + naik * i / 20.0f + (i % 2 ? 0.04f : -0.04f);  // zigzag biar kayak mata rantai
+        if (i) garis(a, b);
+        memcpy(a, b, sizeof(a));
+    }
+}
+static bool tulang(int ped, int id, float* p) {
+    const uint64_t in[] = { A(ped), A(id), F(0.0f), F(0.0f), F(0.0f) };
+    return vektor("GET_PED_BONE_COORDS", in, 5, p);
+}
+static void arahKamera(float* maju) {
+    float rot[3] = {0};
+    const uint64_t in[] = { A(2) };
+    vektor("GET_GAMEPLAY_CAM_ROT", in, 1, rot);
+    float p = rot[0] * 0.0174533f, y = rot[2] * 0.0174533f;
+    maju[0] = -sinf(y) * cosf(p); maju[1] = cosf(y) * cosf(p); maju[2] = sinf(p);
+}
+static void pegang(int ped, int mode) {
+    if (!ped || g_pegang) return;
+    g_korban = ped; g_pegang = mode;
+    g_pegangMulai = native("GET_GAME_TIMER");
+    if (mode == 1) native("START_ENTITY_FIRE", A(ped));
+}
+static void lempar() {
+    float m[3];
+    arahKamera(m);
+    native("SET_ENTITY_VELOCITY", A(g_korban), F(m[0] * 60.0f), F(m[1] * 60.0f), F(m[2] * 60.0f + 15.0f));
+    g_korban = g_pegang = 0;
+}
+static void jalanPegang(int me, int now) {
+    if (!g_pegang) return;
+    float aku[3], k[3], tuju[3], m[3], tangan[3], leher[3];
+    if (!(native("DOES_ENTITY_EXIST", A(g_korban)) & 0xff) || !posisi(me, aku) || !posisi(g_korban, k)) { g_korban = g_pegang = 0; return; }
+    arahKamera(m);
+    float jarak = g_pegang == 1 ? 3.0f : 8.0f;
+    tuju[0] = aku[0] + m[0] * jarak; tuju[1] = aku[1] + m[1] * jarak;
+    tuju[2] = aku[2] + (g_pegang == 1 ? 1.5f : 1.0f + m[2] * jarak);
+    native("SET_PED_TO_RAGDOLL", A(g_korban), A(1000), A(1000), A(0), A(0), A(0), A(0));
+    native("SET_ENTITY_VELOCITY", A(g_korban), F((tuju[0] - k[0]) * 6.0f), F((tuju[1] - k[1]) * 6.0f), F((tuju[2] - k[2]) * 6.0f));
+    if (tulang(me, 57005, tangan) && tulang(g_korban, 39317, leher)) {
+        garis(tangan, leher);
+        lilit(leher, 0.18f, -0.08f, 0.16f, now * 0.006f);
+    }
+    if (g_pegang == 1 && now - g_pegangMulai > 4000) {  // cekik 4 detik = mati gosong
+        native("SET_ENTITY_HEALTH", A(g_korban), A(0), A(0));
+        g_korban = g_pegang = 0;
+    }
+}
+static void auraRantai(int me, int now) {
+    float p[3], tangan[3];
+    if (!posisi(me, p)) return;
+    if (g_modeRantai) {
+        lilit(p, 0.55f, -0.7f, 0.6f, now * 0.004f);
+        lilit(p, 0.60f, -0.1f, 0.6f, -now * 0.005f);
+        for (int id : {57005, 18905})  // juntai dari dua tangan
+            if (tulang(me, id, tangan)) { float bawah[3] = { tangan[0] + sinf(now * 0.004f) * 0.3f, tangan[1], p[2] - 0.95f }; garis(tangan, bawah); }
+    }
+    if (!g_dimensi) return;
+    int t = now - g_dimensi;
+    if (t < 3500) {  // rantai makin banyak, makin lebar, muter makin kenceng
+        float lebar = 1.0f + t * 0.0015f;
+        for (int i = 0; i < 1 + t / 600; i++)
+            lilit(p, lebar + i * 0.15f, -0.9f + i * 0.35f, 0.5f, (i % 2 ? -1.0f : 1.0f) * t * t * 0.000003f + i);
+        return;
+    }
+    g_dimensi = 0;
+    for (int r = 0; r < 2; r++)
+        for (int i = 0; i < 10; i++) {
+            float radius = r ? 12.0f : 6.0f;
+            float b[3] = { p[0] + cosf(i * 0.628f) * radius, p[1] + sinf(i * 0.628f) * radius, p[2] };
+            ledak(b, r ? 5 : 4);
+        }
+    int ped[16], n = sekitar(me, 20.0f, ped);
+    for (int i = 0; i < n; i++) { float b[3]; if (posisi(ped[i], b)) { hajar(ped[i], 500); dorong(ped[i], p, b, 40.0f); } }
 }
 static void buangApi() {
     if (g_apiKepala) native("STOP_PARTICLE_FX_LOOPED", A(g_apiKepala), A(0));
@@ -187,6 +292,8 @@ static void berubah(int me, int now) {
     kebal(me, g_on);
     g_aura = g_on;
     g_jejak = g_tembok = g_air = g_amuk = false;
+    g_modeRantai = false;
+    g_korban = g_pegang = g_dimensi = 0;
     int sekarang = native("GET_ENTITY_MODEL", A(me));
     int gr = native("GET_HASH_KEY", S("GhostRider(Modern)"));  // skin baru, cadangan: yang lama
     if (!(native("IS_MODEL_IN_CDIMAGE", A(gr)) & 0xff)) gr = native("GET_HASH_KEY", S("ghostrid"));
@@ -257,6 +364,12 @@ static void jurus(int me, int now) {
         }
         break;
     case 18: g_amuk = !g_amuk; break;
+    case 19: g_modeRantai = !g_modeRantai; break;
+    case 20: case 21:
+        if (!orang) { n = sekitar(me, 10.0f, ped); g_kenaEnt = n ? ped[0] : 0; }
+        pegang(g_kenaEnt, g_pilih == 20 ? 1 : 2);
+        break;
+    case 22: g_dimensi = now; g_jeda = now + 4500; break;
     }
 }
 
@@ -319,6 +432,9 @@ EXPORT bool luvhub_plugin_init() {
     g_pilih = g_asli = g_tuju = g_apiKepala = g_motorSampai = g_jeda = g_jedaApi = 0;
     g_mulai = g_fase = g_bara = g_percik = 0;
     g_cast = g_prop = g_propHapus = 0;
+    g_nRantai = g_rantaiSampai = 0;
+    g_modeRantai = false;
+    g_korban = g_pegang = g_pegangMulai = g_dimensi = 0;
     return g_call != nullptr;
 }
 
@@ -341,7 +457,11 @@ static const Gerak GERAK[] = {  // urutan sama kayak JURUS
     { MOB, "shockwaves", nullptr, nullptr, 600, nullptr },             // hantam tanah
     { "ghost_skill4", "ghost_skill4_tahan", "ghost_skill4", "ghost_skill4_lepas", 1500, nullptr },  // hujan api
     { MOB, "push_forward2", nullptr, nullptr, 500, nullptr },          // mobil neraka
-    {},
+    {},                                                                // amukan
+    {},                                                                // mode rantai
+    { MOB, "crush_force", nullptr, nullptr, 500, nullptr },            // cekik neraka
+    { MOB, "forcethrow", nullptr, nullptr, 400, nullptr },             // kendali rantai
+    { MOB, "shockwaves", nullptr, nullptr, 300, nullptr },             // dimensi rantai
 };
 static_assert(sizeof(GERAK) / sizeof(GERAK[0]) == JUMLAH, "GERAK harus sama panjang");
 
@@ -422,8 +542,13 @@ EXPORT void luvhub_plugin_tick() {
     kebal(me, 1);
     for (int c : {24, 25, 140, 141, 142}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
     if (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(25)) & 0xff) g_pilih = (g_pilih + 1) % JUMLAH;
-    if (now >= g_jeda && !g_cast && (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(24)) & 0xff)) pakai(me, now);
+    bool serang = native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(24)) & 0xff;
+    if (serang && g_pegang == 2) { lempar(); g_jeda = now + 500; }  // serang lagi = lepas, korban terbang
+    else if (serang && now >= g_jeda && !g_cast) pakai(me, now);
     jalanCast(me, now);
+    gambarRantai(me, now);
+    jalanPegang(me, now);
+    auraRantai(me, now);
     pasif(me, now);
     if (now < g_bara && now >= g_percik) {
         g_percik = now + 250;
@@ -432,6 +557,12 @@ EXPORT void luvhub_plugin_tick() {
     char teks[48];
     snprintf(teks, sizeof(teks), "%d. %s", g_pilih + 1, JURUS[g_pilih]);
     tulis(teks, 0.5f, 0.9f, 0.5f);
+
+    // cek sementara: 1 = model kebaca game, 0 = gak ada. Hapus kalo udah beres
+    auto ada = [](const char* m) { return native("IS_MODEL_IN_CDIMAGE", A(native("GET_HASH_KEY", S(m)))) & 0xff; };
+    char cek[64];
+    snprintf(cek, sizeof(cek), "baru:%d lama:%d rantai:%d", ada("GhostRider(Modern)"), ada("ghostrid"), ada("gr_chain_large"));
+    tulis(cek, 0.5f, 0.86f, 0.4f);
 }
 
 EXPORT void luvhub_plugin_unload() {
