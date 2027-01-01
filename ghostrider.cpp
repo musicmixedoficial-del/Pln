@@ -77,7 +77,7 @@ static void ledak(const float* p, int jenis) {
     native("ADD_EXPLOSION", F(p[0]), F(p[1]), F(p[2]), A(jenis), F(g_amuk ? 3.0f : 1.0f), A(1), A(0), F(0.4f), A(0));
 }
 static void api(const float* p) { native("START_SCRIPT_FIRE", F(p[0]), F(p[1]), F(p[2]), A(3), A(0)); }
-// DRAW_LINE cuma tampil 1 frame: rantai() nyimpen ujungnya, gambarRantai() gambar tiap frame
+// rantai() nyimpen ujungnya, gambarRantai() nyusun rantainya tiap frame
 static float g_ujung[16][3];
 static int g_nRantai = 0, g_rantaiSampai = 0;
 
@@ -118,31 +118,6 @@ static int sekitar(int me, float radius, int* hasil) {
     }
     return k;
 }
-static void garisTitik(const float* a, const float* b) {
-    float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
-    float pj = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    if (pj < 0.01f) return;
-    int n = (int)(pj / 0.13f) + 1;
-    if (n > 40) n = 40;
-    float u[3] = { d[0] / pj, d[1] / pj, d[2] / pj };
-    float s[3] = { -u[1], u[0], 0.0f };  // arah samping
-    float ps = sqrtf(s[0] * s[0] + s[1] * s[1]);
-    if (ps < 0.01f) { s[0] = 1.0f; s[1] = 0.0f; ps = 1.0f; }
-    s[0] /= ps; s[1] /= ps;
-    float t[3] = { u[1] * s[2] - u[2] * s[1], u[2] * s[0] - u[0] * s[2], u[0] * s[1] - u[1] * s[0] };
-    for (int k = 0; k < n; k++) {
-        const float* sisi = (k % 2) ? t : s;  // selang-seling biar saling ngait
-        float q[4][3];
-        for (int i = 0; i < 3; i++) {
-            float awal = a[i] + d[i] * (k - 0.15f) / n, akhir = a[i] + d[i] * (k + 1.15f) / n, tengah = (awal + akhir) * 0.5f;
-            q[0][i] = awal; q[1][i] = tengah + sisi[i] * 0.045f; q[2][i] = akhir; q[3][i] = tengah - sisi[i] * 0.045f;
-        }
-        for (int e = 0; e < 4; e++) {
-            const float *x = q[e], *y = q[(e + 1) % 4];
-            native("DRAW_LINE", F(x[0]), F(x[1]), F(x[2]), F(y[0]), F(y[1]), F(y[2]), A(k % 2 ? 255 : 150), A(k % 2 ? 120 : 75), A(35), A(255));
-        }
-    }
-}
 // ===== Rantai pake model 3D asli (gr_chain_*.ydr), panjangnya ke arah sumbu X =====
 struct Model { const char* nama; float panjang; };
 static const Model MATA[] = { {"gr_chain_julio", 0.18f}, {"gr_chain_large", 0.55f}, {"gr_chain_giant", 1.65f} };
@@ -177,12 +152,12 @@ static bool taruh(int jenis, const float* p, float ry, float rz) {
     g_pakai++;
     return true;
 }
-// sambung potongan rantai dari a ke b. Kalo modelnya gak ada, balik ke garis
+// sambung potongan rantai dari a ke b
 static void garis(const float* a, const float* b) {
     float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
     float pj = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (pj < 0.01f) return;
-    int jenis = pj < 0.45f ? 0 : (pj < 3.0f ? 1 : 2);
+    int jenis = pj < 0.45f ? 0 : (g_dimensi && pj >= 3.0f ? 2 : 1);  // tebelnya disamain, giant cuma buat dimensi
     int n = (int)ceilf(pj / MATA[jenis].panjang);
     float ry = -asinf(d[2] / pj) * 57.29578f, rz = atan2f(d[1], d[0]) * 57.29578f;
     for (int k = 0; k < n; k++) {
@@ -190,7 +165,7 @@ static void garis(const float* a, const float* b) {
         if (geser > pj - MATA[jenis].panjang) geser = pj - MATA[jenis].panjang;  // potongan terakhir pas di ujung
         if (geser < 0.0f) geser = 0.0f;
         float p[3] = { a[0] + d[0] / pj * geser, a[1] + d[1] / pj * geser, a[2] + d[2] / pj * geser };
-        if (!taruh(jenis, p, ry, rz)) { garisTitik(a, b); return; }
+        if (!taruh(jenis, p, ry, rz)) return;  // model belum ke-load
     }
 }
 // lingkaran rantai, naik = beda tinggi awal ke akhir (jadi spiral)
