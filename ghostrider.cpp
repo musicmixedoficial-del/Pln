@@ -79,22 +79,51 @@ static void ledak(const float* p, int jenis) {
 static void api(const float* p) { native("START_SCRIPT_FIRE", F(p[0]), F(p[1]), F(p[2]), A(3), A(0)); }
 // rantai() nyimpen ujungnya, gambarRantai() nyusun rantainya tiap frame
 static float g_ujung[16][3];
-static int g_nRantai = 0, g_rantaiSampai = 0;
+static int g_nRantai = 0, g_rantaiSampai = 0, g_rantaiMulai = 0, g_ujungEnt[16];  // ujungEnt: korban yang kelilit
 
 static void rantai(const float* a, const float* b) {
     (void)a;  // pangkalnya selalu tangan kanan
-    int sampai = native("GET_GAME_TIMER") + 900;
-    if (sampai != g_rantaiSampai) { g_nRantai = 0; g_rantaiSampai = sampai; }
-    if (g_nRantai < 16) memcpy(g_ujung[g_nRantai++], b, sizeof(float) * 3);
+    int now = native("GET_GAME_TIMER");
+    if (now != g_rantaiMulai) { g_nRantai = 0; g_rantaiMulai = now; g_rantaiSampai = now + 900; }
+    if (g_nRantai < 16) { g_ujungEnt[g_nRantai] = 0; memcpy(g_ujung[g_nRantai++], b, sizeof(float) * 3); }
+}
+// ujung rantai terakhir nempel ke korban, ngikutin badannya pas ragdoll
+static void ikat(int ent) {
+    if (!g_nRantai || g_rantaiMulai != native("GET_GAME_TIMER")) return;
+    g_ujungEnt[g_nRantai - 1] = ent;
+    g_rantaiSampai = g_rantaiMulai + 2500;
 }
 static void garis(const float* a, const float* b);
+static bool tulang(int ped, int id, float* p);
+static void lilit(const float* pusat, float radius, float z, float naik, float putar);
 static void gambarRantai(int me, int now) {
     if (now >= g_rantaiSampai) return;
     float a[3];
     const uint64_t in[] = { A(me), A(57005), F(0.0f), F(0.0f), F(0.0f) };
     if (!vektor("GET_PED_BONE_COORDS", in, 5, a)) return;
+    int t = now - g_rantaiMulai, sisa = g_rantaiSampai - now;
+    float maju = t < 180 ? t / 180.0f : (sisa < 300 ? sisa / 300.0f : 1.0f);
+    float lendut = t < 450 ? (450 - t) / 450.0f : 0.0f;
     for (int n = 0; n < g_nRantai; n++) {
-        garis(a, g_ujung[n]);
+        int korban = g_ujungEnt[n];
+        if (korban && (native("DOES_ENTITY_EXIST", A(korban)) & 0xff)) {
+            bool orang = native("IS_ENTITY_A_PED", A(korban)) & 0xff;
+            if (orang ? tulang(korban, 24818, g_ujung[n]) : posisi(korban, g_ujung[n])) {  // 24818 = dada
+                if (orang && t >= 180 && sisa >= 300) {  // lilit badan
+                    lilit(g_ujung[n], 0.24f, -0.12f, 0.22f, t * 0.004f);
+                    float leher[3];
+                    if (tulang(korban, 39317, leher)) lilit(leher, 0.15f, -0.05f, 0.1f, -t * 0.004f);
+                }
+            }
+        }
+        float lalu[3] = { a[0], a[1], a[2] }, titik[3];
+        for (int k = 1; k <= 6; k++) {
+            float u = k / 6.0f;
+            for (int i = 0; i < 3; i++) titik[i] = a[i] + (g_ujung[n][i] - a[i]) * u * maju;
+            titik[2] += sinf(u * 3.14159f) * sinf(u * 9.0f - t * 0.025f) * lendut * 0.8f;
+            garis(lalu, titik);
+            memcpy(lalu, titik, sizeof(lalu));
+        }
     }
 }
 static void dorong(int ent, const float* dari, const float* ke, float laju) {
@@ -102,7 +131,9 @@ static void dorong(int ent, const float* dari, const float* ke, float laju) {
     float j = sqrtf(x * x + y * y + z * z) + 0.01f;
     native("SET_ENTITY_VELOCITY", A(ent), F(x / j * laju), F(y / j * laju), F(z / j * laju + 4.0f));
 }
+static void ikat(int ent);
 static void hajar(int ped, int damage) {
+    ikat(ped);
     native("SET_PED_TO_RAGDOLL", A(ped), A(3000), A(3000), A(0), A(0), A(0), A(0));
     native("APPLY_DAMAGE_TO_PED", A(ped), A(g_amuk ? damage * 3 : damage), A(1), A(0));
 }
@@ -121,17 +152,19 @@ static int sekitar(int me, float radius, int* hasil) {
 // ===== Rantai pake model 3D asli (gr_chain_*.ydr), panjangnya ke arah sumbu X =====
 struct Model { const char* nama; float panjang; };
 static const Model MATA[] = { {"gr_chain_julio", 0.18f}, {"gr_chain_large", 0.55f}, {"gr_chain_giant", 1.65f} };
-#define MAKS 120
+#define MAKS 150
 static int g_obj[MAKS], g_jenis[MAKS], g_pakai = 0;
 
 static void buang(int i) {
     if (!g_obj[i]) return;
+    native("SET_ENTITY_AS_MISSION_ENTITY", A(g_obj[i]), A(1), A(1));
+    native("SET_ENTITY_VISIBLE", A(g_obj[i]), A(0), A(0));
     uint64_t h[1] = { A(g_obj[i]) };
     native("DELETE_ENTITY", (uint64_t)(uintptr_t)h);
     g_obj[i] = 0;
 }
 static void hapusRantai() { for (int i = 0; i < MAKS; i++) buang(i); g_pakai = 0; }
-static void sisaRantai() { for (int i = g_pakai; i < MAKS; i++) buang(i); }  // buang yang gak kepake frame ini
+static void sisaRantai() { for (int i = g_pakai; i < MAKS; i++) if (g_obj[i]) native("SET_ENTITY_VISIBLE", A(g_obj[i]), A(0), A(0)); }  // umpetin yang gak kepake
 
 static bool taruh(int jenis, const float* p, float ry, float rz) {
     if (g_pakai >= MAKS) return true;
@@ -147,6 +180,7 @@ static bool taruh(int jenis, const float* p, float ry, float rz) {
         native("SET_ENTITY_COLLISION", A(g_obj[i]), A(0), A(0));
         native("FREEZE_ENTITY_POSITION", A(g_obj[i]), A(1));
     }
+    native("SET_ENTITY_VISIBLE", A(g_obj[i]), A(1), A(0));
     native("SET_ENTITY_COORDS_NO_OFFSET", A(g_obj[i]), F(p[0]), F(p[1]), F(p[2]), A(0), A(0), A(0));
     native("SET_ENTITY_ROTATION", A(g_obj[i]), F(0.0f), F(ry), F(rz), A(2), A(1));
     g_pakai++;
@@ -200,9 +234,15 @@ static void pegang(int ped, int mode) {
     g_pegangMulai = native("GET_GAME_TIMER");
     if (native("IS_ENTITY_A_PED", A(ped)) & 0xff) native("START_ENTITY_FIRE", A(ped));  // orang yang dicekek kebakar
 }
+static void hadapBidik(int me) {
+    float m[3];
+    arahKamera(m);
+    native("SET_ENTITY_HEADING", A(me), F(atan2f(-m[0], m[1]) * 57.29578f));
+}
 static void lempar() {
     float m[3];
     arahKamera(m);
+    hadapBidik(native("PLAYER_PED_ID"));
     native("SET_ENTITY_VELOCITY", A(g_korban), F(m[0] * 60.0f), F(m[1] * 60.0f), F(m[2] * 60.0f + 15.0f));
     g_korban = g_pegang = 0;
 }
@@ -228,27 +268,47 @@ static void jalanPegang(int me, int now) {
         g_korban = g_pegang = 0;
     }
 }
+#define NTALI 11
+static float g_tali[NTALI][3], g_taliLama[NTALI][3];
+static int g_taliWaktu = 0;
+static void taliLemes(const float* tangan, float tanah, int now) {
+    int beda = now - g_taliWaktu;
+    g_taliWaktu = now;
+    if (beda > 250) for (int i = 0; i < NTALI; i++) {  // baru nyala: mulai ngegantung di tangan
+        memcpy(g_tali[i], tangan, sizeof(g_tali[i]));
+        g_tali[i][2] -= i * 0.05f;
+        memcpy(g_taliLama[i], g_tali[i], sizeof(g_tali[i]));
+    }
+    float dt = beda > 100 ? 0.1f : beda / 1000.0f;
+    for (int i = 1; i < NTALI; i++)
+        for (int k = 0; k < 3; k++) {
+            float laju = (g_tali[i][k] - g_taliLama[i][k]) * 0.88f;
+            g_taliLama[i][k] = g_tali[i][k];
+            g_tali[i][k] += laju - (k == 2 ? 9.8f * dt * dt : 0.0f);
+        }
+    memcpy(g_tali[0], tangan, sizeof(g_tali[0]));
+    for (int ulang = 0; ulang < 6; ulang++)
+        for (int i = 1; i < NTALI; i++) {
+            float d[3];
+            for (int k = 0; k < 3; k++) d[k] = g_tali[i][k] - g_tali[i - 1][k];
+            float j = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) + 0.0001f, geser = (j - 0.45f) / j;
+            float bagi = i == 1 ? 1.0f : 0.5f;  // titik di tangan gak ikut gerak
+            for (int k = 0; k < 3; k++) {
+                g_tali[i][k] -= d[k] * geser * bagi;
+                if (i > 1) g_tali[i - 1][k] += d[k] * geser * bagi;
+            }
+            if (g_tali[i][2] < tanah) g_tali[i][2] = tanah;
+        }
+    for (int i = 1; i < NTALI; i++) garis(g_tali[i - 1], g_tali[i]);
+}
 static void auraRantai(int me, int now) {
     float p[3], tangan[3];
     if (!posisi(me, p)) return;
     if (g_modeRantai && !g_pegang && !g_dimensi && !g_prop && now >= g_rantaiSampai) {
-        float depan[3];
-        const uint64_t in[] = { A(me) };
-        if (tulang(me, 57005, tangan) && vektor("GET_ENTITY_FORWARD_VECTOR", in, 1, depan)) {
+        if (tulang(me, 57005, tangan)) {
+            taliLemes(tangan, p[2] - 0.93f, now);
             static int jedaBara = 0;
-            bool bara = now >= jedaBara;
-            if (bara) jedaBara = now + 220;
-            float lalu[3] = { tangan[0], tangan[1], tangan[2] }, titik[3];
-            for (int i = 1; i <= 8; i++) {
-                float mundur = i * 0.35f, liuk = sinf(now * 0.006f - i * 0.9f) * 0.05f * i;
-                titik[0] = tangan[0] - depan[0] * mundur - depan[1] * liuk;
-                titik[1] = tangan[1] - depan[1] * mundur + depan[0] * liuk;
-                float turun = i < 3 ? i / 3.0f : 1.0f;  // jatuh ke tanah terus nyeret
-                titik[2] = tangan[2] + (p[2] - 0.93f - tangan[2]) * turun;
-                garis(lalu, titik);
-                if (bara && i % 4 == 0) ptfx("exp_grd_molotov", titik, 0.08f);  // apinya jangan nutupin rantai
-                memcpy(lalu, titik, sizeof(lalu));
-            }
+            if (now >= jedaBara) { jedaBara = now + 300; ptfx("exp_grd_molotov", g_tali[NTALI - 1], 0.08f); }
         }
     }
     if (!g_dimensi) return;
@@ -448,7 +508,7 @@ static void jurus(int me, int now) {
     case 4: g_air = !g_air; break;
     case 5: rantai(aku, t); if (orang) hajar(g_kenaEnt, 60); break;
     case 6: if (orang) { rantai(aku, t); hajar(g_kenaEnt, 5); dorong(g_kenaEnt, t, aku, 22.0f); } break;
-    case 7: if (mobil) { rantai(aku, t); dorong(g_kenaEnt, t, aku, 20.0f); } break;
+    case 7: if (mobil) { rantai(aku, t); ikat(g_kenaEnt); dorong(g_kenaEnt, t, aku, 20.0f); } break;
     case 8:
         n = sekitar(me, 10.0f, ped);
         for (int i = 0; i < n; i++) { float b[3]; if (posisi(ped[i], b)) { rantai(aku, b); hajar(ped[i], 40); dorong(ped[i], aku, b, 18.0f); } }
@@ -562,7 +622,7 @@ EXPORT bool luvhub_plugin_init() {
     g_mulai = g_fase = g_bara = g_percik = 0;
     g_holaSampai = g_suaraPos = 0;
     g_cast = g_prop = g_propHapus = 0;
-    g_nRantai = g_rantaiSampai = 0;
+    g_nRantai = g_rantaiSampai = g_rantaiMulai = g_taliWaktu = 0;
     memset(g_obj, 0, sizeof(g_obj));
     g_pakai = 0;
     g_modeRantai = false;
@@ -599,6 +659,8 @@ static_assert(sizeof(GERAK) / sizeof(GERAK[0]) == JUMLAH, "GERAK harus sama panj
 
 static void hapusProp() {
     if (!g_prop) return;
+    native("SET_ENTITY_AS_MISSION_ENTITY", A(g_prop), A(1), A(1));
+    native("SET_ENTITY_VISIBLE", A(g_prop), A(0), A(0));
     uint64_t h[1] = { A(g_prop) };
     native("DELETE_ENTITY", (uint64_t)(uintptr_t)h);
     g_prop = 0;
@@ -629,6 +691,7 @@ static void gerak(int me, const char* dict, const char* klip, int flag) {
 static void pakai(int me, int now) {
     const Gerak& g = GERAK[g_pilih];
     if (!g.dict) { jurus(me, now); return; }
+    hadapBidik(me);
     gerak(me, g.dict, g.siap, 2);
     g_castJurus = g_pilih;
     g_cast = now + g.jeda;
