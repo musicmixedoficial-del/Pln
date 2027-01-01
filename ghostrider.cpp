@@ -1812,7 +1812,7 @@ static void efekAmuk(int me, int now) {
     }
     else {
         float v = ease((t - 4800) / 1500.0f);
-        kamera(c, 160.0f + (t - 4800) * 0.01f, 20.0f + 38.0f * v, 6.0f + 32.0f * v, 4.0f + 12.0f * v, 65.0f);
+        kamera(c, 160.0f + (t - 4800) * 0.01f, 60.0f + 70.0f * v, 18.0f + 37.0f * v, 14.0f + 18.0f * v, 65.0f);
     }
 }
 static void efekSusul(int me, int now) {
