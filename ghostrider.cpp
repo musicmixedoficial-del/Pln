@@ -61,6 +61,9 @@ static void tulis(const char* t, float x, float y, float skala) {
     native("END_TEXT_COMMAND_DISPLAY_TEXT", F(x), F(y), A(0));
 }
 
+static float ease(float t) { if (t < 0) t = 0; if (t > 1) t = 1; return t * t * (3.0f - 2.0f * t); }
+static void camKick(float kuat, const char* jenis) { native("SHAKE_GAMEPLAY_CAM", S(jenis), F(kuat)); }
+
 static const char* JURUS[] = {"Aura Api", "Motor Neraka", "Jejak Api", "Naik Tembok", "Jalan di Air", "Cambuk Api",
     "Tarik Orang", "Tarik Mobil", "Puteran Rantai", "Ayun Rantai", "Rantai Meledak", "Tatapan Penebusan", "Napas Api",
     "Bola Api", "Tinju Api", "Hantam Tanah", "Hujan Api", "Mobil Neraka", "Amukan",
@@ -462,7 +465,7 @@ static void jalanM1(int me, int now) {
     float h[3], p[3], m[3];
     if (!tulang(me, 57005, h) || !posisi(me, p)) return;
     arahKamera(m);
-    float yaw = atan2f(m[1], m[0]), k = t / 220.0f;
+    float yaw = atan2f(m[1], m[0]), k = ease(t / 220.0f);
     if (k > 1.0f) k = 1.0f;
     float s0 = yaw, jauh = 6.0f, naik = 0.1f;
     if (g_m1 == 1) s0 = yaw - 1.8f + 3.6f * k;          // sabet kanan ke kiri
@@ -562,7 +565,7 @@ static void auraRantai(int me, int now) {
     if (!g_dimensi) return;
     int t = now - g_dimensi;
     if (t < 4000) {
-        float buka = t / 900.0f;
+        float buka = ease(t / 900.0f);
         if (buka > 1.0f) buka = 1.0f;
         float putar = t * 0.0012f;
         // 1. segel rantai di tanah: dua segi empat muter berlawanan
@@ -640,7 +643,13 @@ static void kebal(int me, int v) {
 static void berubah(int me, int now);
 
 // ===== Suara "hola bitches" (AAudio, Android 8+) + teks terjemahan =====
-#include "hola_audio.h"
+#if __has_include("hola_audio.h")
+#  include "hola_audio.h"
+#  define ADA_HOLA 1
+#else
+static const short HOLA[] = { 0 };
+#  define ADA_HOLA 0
+#endif
 static const int HOLA_N = sizeof(HOLA) / sizeof(HOLA[0]);
 static void* g_suara = nullptr;
 static int g_suaraPos = 0, g_holaSampai = 0;
@@ -903,20 +912,20 @@ static void jurus(int me, int now) {
     int ped[16], n;
     g_jeda = now + 500;
     switch (g_pilih) {
-    case 0: g_aura = !g_aura; if (!g_aura) buangApi(); break;
-    case 1: g_motorSampai = now + 5000; break;
+    case 0: g_aura = !g_aura; if (!g_aura) buangApi(); camKick(0.15f, "SMALL_EXPLOSION_SHAKE"); break;
+    case 1: g_motorSampai = now + 5000; camKick(0.2f, "SMALL_EXPLOSION_SHAKE"); break;
     case 2: g_jejak = !g_jejak; break;
     case 3: g_tembok = !g_tembok; break;
     case 4: g_air = !g_air; break;
-    case 5: rantai(aku, t); if (orang) hajar(g_kenaEnt, 60); break;
-    case 6: if (orang) { rantai(aku, t); hajar(g_kenaEnt, 5); dorong(g_kenaEnt, t, aku, 22.0f); } break;
-    case 7: if (mobil) { rantai(aku, t); ikat(g_kenaEnt); dorong(g_kenaEnt, t, aku, 20.0f); } break;
+    case 5: rantai(aku, t); if (orang) hajar(g_kenaEnt, 60); camKick(0.25f, "SMALL_EXPLOSION_SHAKE"); break;
+    case 6: if (orang) { rantai(aku, t); hajar(g_kenaEnt, 5); dorong(g_kenaEnt, t, aku, 22.0f); } camKick(0.2f, "SMALL_EXPLOSION_SHAKE"); break;
+    case 7: if (mobil) { rantai(aku, t); ikat(g_kenaEnt); dorong(g_kenaEnt, t, aku, 20.0f); } camKick(0.2f, "SMALL_EXPLOSION_SHAKE"); break;
     case 8:
         n = sekitar(me, 10.0f, ped);
         for (int i = 0; i < n; i++) { float b[3]; if (posisi(ped[i], b)) { rantai(aku, b); hajar(ped[i], 40); dorong(ped[i], aku, b, 18.0f); } }
-        break;
-    case 9: rantai(aku, t); dorong(me, aku, t, 40.0f); break;
-    case 10: rantai(aku, t); ledak(t, 4); break;
+        camKick(0.3f, "SMALL_EXPLOSION_SHAKE"); break;
+    case 9: rantai(aku, t); dorong(me, aku, t, 40.0f); camKick(0.2f, "SMALL_EXPLOSION_SHAKE"); break;
+    case 10: rantai(aku, t); ledak(t, 4); camKick(0.4f, "SMALL_EXPLOSION_SHAKE"); break;
     case 11:  // tatapan: ada adegannya sendiri (jalanTatap)
         if (!orang) { n = sekitar(me, 6.0f, ped); g_kenaEnt = n ? ped[0] : 0; }
         if (g_kenaEnt && !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) && !(native("IS_PED_IN_ANY_VEHICLE", A(g_kenaEnt), A(0)) & 0xff)) {
@@ -924,32 +933,32 @@ static void jurus(int me, int now) {
         }
         break;
     case 12:  // napas api: semburan dari mulut (efekSusul)
-        g_susul = 12; g_susulMulai = now; g_jeda = now + 1000; break;
+        g_susul = 12; g_susulMulai = now; g_jeda = now + 1000; camKick(0.2f, "SMALL_EXPLOSION_SHAKE"); break;
     case 13:  // bola api: terbang dulu baru meledak
         g_susul = 13; g_susulMulai = now; memcpy(g_susulKe, t, sizeof(t));
         if (!tulang(me, 57005, g_susulDari)) memcpy(g_susulDari, aku, sizeof(aku));
-        break;
+        camKick(0.25f, "SMALL_EXPLOSION_SHAKE"); break;
     case 14:
         n = sekitar(me, 3.0f, ped);
         if (n) { float b[3]; if (posisi(ped[0], b)) { hajar(ped[0], 80); native("START_ENTITY_FIRE", A(ped[0])); dorong(ped[0], aku, b, 25.0f); ptfx("exp_grd_molotov", b, 1.0f); } }
-        break;
+        camKick(0.3f, "SMALL_EXPLOSION_SHAKE"); break;
     case 15:
         for (int i = 0; i < 8; i++) { float b[3] = { aku[0] + cosf(i * 0.785f) * 5.0f, aku[1] + sinf(i * 0.785f) * 5.0f, aku[2] - 0.8f }; ledak(b, 3); }
         g_jeda = now + 1500;
-        break;
+        camKick(0.5f, "SMALL_EXPLOSION_SHAKE"); break;
     case 16:
         g_susul = 16; g_susulMulai = now; memcpy(g_susulKe, t, sizeof(t));  // meteor turun dari langit
         g_jeda = now + 2000;
-        break;
+        camKick(0.35f, "SMALL_EXPLOSION_SHAKE"); break;
     case 17:
         if (mobil) {
             native("SET_VEHICLE_COLOURS", A(g_kenaEnt), A(12), A(12));
             native("SET_ENTITY_PROOFS", A(g_kenaEnt), A(0), A(1), A(1), A(0), A(0), A(0), A(0), A(0));
             native("START_ENTITY_FIRE", A(g_kenaEnt));
         }
-        break;
-    case 18: g_amuk = !g_amuk; break;
-    case 19: g_modeRantai = !g_modeRantai; break;
+        camKick(0.25f, "SMALL_EXPLOSION_SHAKE"); break;
+    case 18: g_amuk = !g_amuk; camKick(0.3f, "SMALL_EXPLOSION_SHAKE"); break;
+    case 19: g_modeRantai = !g_modeRantai; camKick(0.15f, "SMALL_EXPLOSION_SHAKE"); break;
     case 20:  // cekik: orang doang
         if (!orang) { n = sekitar(me, 10.0f, ped); g_kenaEnt = n ? ped[0] : 0; }
         pegang(g_kenaEnt, 1);
@@ -1030,7 +1039,7 @@ static void jalanTatap(int me, int now) {
     if (!(native("DOES_ENTITY_EXIST", A(g_tatap)) & 0xff) || !posisi(me, p) || !vektor("GET_ENTITY_FORWARD_VECTOR", in, 1, depan)) { tutupTatap(); return; }
     for (int c : {21, 22, 24, 25, 30, 31}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
     g_hadap = atan2f(-depan[0], depan[1]) * 57.29578f;
-    float angkat = t < 700 ? t / 700.0f * 0.35f : 0.35f;
+    float angkat = t < 700 ? ease(t / 700.0f) * 0.35f : 0.35f;
     v[0] = p[0] + depan[0] * 0.75f; v[1] = p[1] + depan[1] * 0.75f; v[2] = p[2] + angkat;
     native("FREEZE_ENTITY_POSITION", A(g_tatap), A(1));
     native("SET_ENTITY_COORDS_NO_OFFSET", A(g_tatap), F(v[0]), F(v[1]), F(v[2]), A(0), A(0), A(0));
@@ -1080,7 +1089,7 @@ static void efekSusul(int me, int now) {
             }
         }
     } else if (g_susul == 13) {  // bola api berputar menuju sasaran
-        float u = t / 450.0f, q[3];
+        float u = ease(t / 450.0f), q[3];
         if (u > 1.0f) u = 1.0f;
         for (int i = 0; i < 3; i++) q[i] = g_susulDari[i] + (g_susulKe[i] - g_susulDari[i]) * u;
         apiTaruh(q);
@@ -1357,7 +1366,8 @@ EXPORT void luvhub_plugin_tick() {
     if (proses(me, now)) return;
     skin(now);
     if (!g_on) { if (g_lambat) waktuNormal(); g_cast = g_propHapus = 0; hapusProp(); hapusRantai(); return; }
-    muat();
+    static int muatTerakhir = 0;
+    if (now - muatTerakhir > 1000) { muatTerakhir = now; muat(); }
     me = native("PLAYER_PED_ID");
     kebal(me, 1);
     for (int c : {24, 25, 140, 141, 142}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
