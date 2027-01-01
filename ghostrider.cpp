@@ -708,17 +708,24 @@ static void tegak(int me) {
 // ===== Adegan berubah (sinematik) =====
 static void skin(int now);
 static int g_cam = 0;
+static float g_alas[3];
+static bool g_camNyala = false;
 static void tutupKamera(int halus) {
-    if (!g_cam) return;
-    native("RENDER_SCRIPT_CAMS", A(0), A(halus > 0), A(halus), A(1), A(0), A(0));
+    (void)halus;
+    if (!g_camNyala) return;
+    native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));  // langsung balik ke pemain
+    native("SET_CAM_ACTIVE", A(g_cam), A(0));
     native("DESTROY_CAM", A(g_cam), A(0));
+    native("DESTROY_ALL_CAMS", A(0));
+    native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));
     g_cam = 0;
+    g_camNyala = false;
 }
 // kamera muterin badan: sudut 0 = dari depan
 static void kamera(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov) {
-    if (!g_cam) {
+    if (!g_camNyala) {
         g_cam = native("CREATE_CAM", S("DEFAULT_SCRIPTED_CAMERA"), A(1));
-        if (!g_cam) return;
+        g_camNyala = true;
         native("SET_CAM_ACTIVE", A(g_cam), A(1));
         native("RENDER_SCRIPT_CAMS", A(1), A(1), A(500), A(1), A(0), A(0));
     }
@@ -750,7 +757,10 @@ static bool proses(int me, int now) {
     if (g_lambat && now >= g_lambat) waktuNormal();
     if (g_fase >= 4) { skin(now); me = native("PLAYER_PED_ID"); kebal(me, 1); }
     float p[3];
-    if (!posisi(me, p)) return true;
+    if (!posisi(me, p)) {
+        if (t > 6800) { g_mulai = 0; tutupKamera(0); waktuNormal(); }
+        return t <= 6800;
+    }
     g_nApi = 0;
 
     if (g_fase == 0) {  // 1. jantung berdetak, jatoh kesakitan
@@ -761,6 +771,7 @@ static bool proses(int me, int now) {
         native("APPLY_PED_BLOOD", A(me), A(3), F(0.0f), F(0.0f), F(0.0f), S("wound_sheet"));
     } else if (g_fase == 2 && t > 3000) {  // 3. badan ketarik ke belakang
         g_fase = 3;
+        memcpy(g_alas, p, sizeof(g_alas));
         main_anim(me, NGAMUK, "beast_transform");
     } else if (g_fase == 3 && t > 4600) {  // 4. kepala meledak jadi api, ganti wujud
         g_fase = 4;
@@ -768,6 +779,7 @@ static bool proses(int me, int now) {
         native("SHAKE_GAMEPLAY_CAM", S("SMALL_EXPLOSION_SHAKE"), F(0.5f));
         native("SET_TIME_SCALE", F(0.4f));
         g_lambat = now + 300;
+        native("SET_ENTITY_COORDS_NO_OFFSET", A(me), F(g_alas[0]), F(g_alas[1]), F(g_alas[2]), A(0), A(0), A(0));  // dibanting turun
         tegak(me);
         berubah(me, now);
     } else if (g_fase == 4 && t > 4900 && !g_tuju) {  // 5. raungan di wujud baru
@@ -775,12 +787,19 @@ static bool proses(int me, int now) {
         main_anim(me, NGAMUK, "beast_transform");
     }
 
-    // badan: melengkung pelan-pelan, sambil gemeteran
+    // badan ketarik ke udara, dada ngebusung, kejang makin keras
     if (g_fase == 3) {
-        float miring = (t - 3000) * 0.04f;
-        if (miring > 45.0f) miring = 45.0f;
+        float k = (t - 3000) / 1400.0f;
+        if (k > 1.0f) k = 1.0f;
+        float halus = k * k * (3.0f - 2.0f * k), kejang = sinf(t * 0.09f) * 3.0f * k;
         native("FREEZE_ENTITY_POSITION", A(me), A(1));
-        native("SET_ENTITY_ROTATION", A(me), F(miring + sinf(t * 0.07f) * 2.5f), F(sinf(t * 0.05f) * 2.0f), F(g_hadap), A(2), A(1));
+        native("SET_ENTITY_COORDS_NO_OFFSET", A(me), F(g_alas[0]), F(g_alas[1]), F(g_alas[2] + halus * 0.9f), A(0), A(0), A(0));
+        native("SET_ENTITY_ROTATION", A(me), F(halus * 28.0f + kejang), F(kejang * 0.6f), F(g_hadap), A(2), A(1));
+        for (int i = 0; i < 12; i++) {  // pusaran api ngangkat badan
+            float s0 = i * 0.524f + t * 0.012f, r = 1.3f - halus * 0.6f;
+            float q[3] = { g_alas[0] + cosf(s0) * r, g_alas[1] + sinf(s0) * r, g_alas[2] - 0.9f + i * 0.17f * halus };
+            apiTaruh(q);
+        }
     }
     // api nyebar: tangan -> lengan -> dada -> kepala
     if (t > 1600) { bara(me, 57005); bara(me, 18905); }
@@ -1204,6 +1223,7 @@ EXPORT bool luvhub_plugin_init() {
     memset(g_obj, 0, sizeof(g_obj));
     memset(g_fx, 0, sizeof(g_fx));
     g_nApi = g_combo = g_lambat = g_efek = g_benturMulai = g_cam = g_tatap = g_tatapMulai = g_susul = g_susulMulai = 0;
+    g_camNyala = false;
     g_pakai = 0;
     g_modeRantai = false;
     g_korban = g_pegang = g_pegangMulai = g_dimensi = 0;
@@ -1322,6 +1342,7 @@ EXPORT void luvhub_plugin_tick() {
         else { g_mulai = now; g_fase = g_percik = 0; kebal(me, 1); bunyiHola(now); }
     }
     teksHola(now);
+    if (!g_mulai && !g_tatap) tutupKamera(0);
     if (proses(me, now)) return;
     skin(now);
     if (!g_on) { if (g_lambat) waktuNormal(); g_cast = g_propHapus = 0; hapusProp(); hapusRantai(); return; }
