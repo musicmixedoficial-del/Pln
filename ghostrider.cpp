@@ -609,7 +609,7 @@ static void auraRantai(int me, int now) {
         }
     }
     if (!g_dimensi) return;
-    // ===== DIMENSI RANTAI: 0-3.5s domain + rantai melilit, 3.5-6s cutscene pegang 2 rantai, 6s DUAR, 6-9s jamur api + lilitan nuklir, 9-12s cutscene penutup =====
+    // ===== DIMENSI RANTAI: domain + lilitan, bola rantai menguncup 3.5-6s, 6s DUAR nuklir, jamur api, penutup =====
     static int udahLedak = 0;
     static float pusat[3], diri[3];
     static int mulaiDim = 0, teriak = 0, asap = 0;
@@ -688,6 +688,36 @@ static void auraRantai(int me, int now) {
             ptfx("exp_grd_molotov", q, 1.0f + 3.0f * kencang);
         }
         native("DRAW_LIGHT_WITH_RANGE", F(pusat[0]), F(pusat[1]), F(pusat[2] + 2.0f), A(255), A(120), A(20), F(35.0f), F(3.0f + 25.0f * kencang));
+    }
+    // Bola rantai menguncup: semua rantai mengumpul jadi sfera padat sebelum letupan nuklir.
+    if (t >= 3500 && t < 6000) {
+        float rapat = ease((t - 3500) / 2500.0f);
+        float radius = 13.0f - 11.2f * rapat;
+        float tinggiBola = 2.0f + 8.0f * (1.0f - rapat);
+        for (int ring = 0; ring < 8; ring++) {
+            float elev = -1.15f + ring * 0.3286f;
+            float rr = radius * cosf(elev);
+            float z = pusat[2] + tinggiBola * 0.5f + radius * sinf(elev);
+            for (int seg = 0; seg < 16; seg++) {
+                float a = seg * 0.392699f + putar * (ring % 2 ? -1.0f : 1.0f) * (1.0f + ring * 0.12f);
+                float b = a + 0.392699f;
+                float x[3] = { pusat[0] + cosf(a) * rr, pusat[1] + sinf(a) * rr, z };
+                float y[3] = { pusat[0] + cosf(b) * rr, pusat[1] + sinf(b) * rr, z };
+                garis(x, y);
+            }
+        }
+        for (int strand = 0; strand < 10; strand++) {
+            float a = strand * 0.628319f - putar * 1.7f;
+            float x[3] = { pusat[0] + cosf(a) * radius, pusat[1] + sinf(a) * radius, pusat[2] + tinggiBola };
+            float y[3] = { pusat[0] - cosf(a) * radius, pusat[1] - sinf(a) * radius, pusat[2] - tinggiBola * 0.25f };
+            garis(x, y);
+        }
+        float inti[3] = { pusat[0], pusat[1], pusat[2] + tinggiBola * 0.45f };
+        if (now >= asap) {
+            asap = now + 180;
+            ptfx("exp_grd_molotov", inti, 1.0f + rapat * 5.0f);
+            native("DRAW_LIGHT_WITH_RANGE", F(inti[0]), F(inti[1]), F(inti[2]), A(255), A(90 + (int)(rapat * 55.0f)), A(10), F(12.0f + rapat * 25.0f), F(4.0f + rapat * 20.0f));
+        }
     }
     if (t < 6000) {
         float buka = ease(t / 1200.0f);
