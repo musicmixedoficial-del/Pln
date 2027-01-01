@@ -598,6 +598,42 @@ static void taliLemes(const float* tangan, float tanah, int now) {
 }
 static void kamera(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov);
 static void tutupKamera(int halus);
+// ===== NUKLIR KIAMAT: jamur padat dari ledakan beneran, tanpa guncangan & tanpa nyentuh kamera =====
+static void bola(float x, float y, float z, int jenis, bool bunyi) {
+    native("ADD_EXPLOSION", F(x), F(y), F(z), A(jenis), F(0.0f), A(bunyi), A(0), F(0.0f), A(1));
+}
+static void nuklirKiamat(const float* c, float tanah, int t, int now) {
+    static int jeda = 0, n = 0, orbit = 0;
+    if (t < 100) orbit = 0;
+    if (t < 0 || t > 4300) return;
+    native("REQUEST_NAMED_PTFX_ASSET", S("scr_xm_orbital"));  // ledakan meriam orbital, kalo ada di port ini
+    if (!orbit && (native("HAS_NAMED_PTFX_ASSET_LOADED", S("scr_xm_orbital")) & 0xff)) {
+        orbit = 1;
+        native("USE_PARTICLE_FX_ASSET", S("scr_xm_orbital"));
+        native("START_PARTICLE_FX_NON_LOOPED_AT_COORD", S("scr_xm_orbital_blast"), F(c[0]), F(c[1]), F(tanah), F(0.0f), F(0.0f), F(0.0f), F(3.0f), A(0), A(0), A(0));
+    }
+    if (now < jeda) return;
+    jeda = now + 200;
+    n++;
+    float u = ease(t / 2000.0f), tinggi = 8.0f + 42.0f * u, lebar = 6.0f + 20.0f * u;
+    for (int i = 0; i < 4; i++)  // batang: tiang api dari tanah sampe kepala
+        bola(c[0], c[1], tanah + tinggi * (i + (n % 2) * 0.5f) / 4.0f, 5, i == 0 && n % 3 == 1);
+    for (int i = 0; i < 6; i++) {  // tudung jamur
+        float a = i * 1.0472f + n * 0.5f;
+        bola(c[0] + cosf(a) * lebar, c[1] + sinf(a) * lebar, tanah + tinggi, 5, false);
+    }
+    for (int i = 0; i < 3; i++) {  // kubah atas
+        float a = i * 2.0944f - n * 0.4f;
+        bola(c[0] + cosf(a) * lebar * 0.45f, c[1] + sinf(a) * lebar * 0.45f, tanah + tinggi + 8.0f, 5, false);
+    }
+    if (t < 2000) {  // dinding api nyapu keluar
+        float rad = 6.0f + t * 0.025f;
+        for (int i = 0; i < 6; i++) {
+            float a = i * 1.0472f + n * 0.3f;
+            bola(c[0] + cosf(a) * rad, c[1] + sinf(a) * rad, tanah + 0.5f, 4, false);
+        }
+    }
+}
 // ===== BOM ATOM: kilatan, bola api, gelombang kejut, batang + kepala jamur. Gak nyentuh kamera. =====
 static void bomAtom(const float* c, float tanah, int t, float H, int now) {
     static int jeda = 0, langkah = 0;
@@ -1736,6 +1772,7 @@ static void efekAmuk(int me, int now) {
             apiTaruh(q);
         }
         bomAtom(c, c[2] - 0.9f, t - 4800, 45.0f, now);  // jamur raksasa
+        nuklirKiamat(c, c[2] - 0.9f, t - 4800, now);
         {  // 4 jamur kecil ngelilingin, muncul gantian
             static int mini = 0;
             if (t < 5300) mini = 0;
