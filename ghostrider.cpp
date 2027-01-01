@@ -726,11 +726,12 @@ static void auraRantai(int me, int now) {
     }
     if (t >= 6000 && udahLedak != g_dimensi) {  // NUKLIR
         udahLedak = g_dimensi;
-        ledak(pusat, 5); ptfx("exp_grd_petrol_pump", pusat, 5.0f);
-        for (int r = 1; r <= 2; r++)
-            for (int i = 0; i < 10; i++) {
-                float q[3] = { pusat[0] + cosf(i * 0.628f) * r * 9.0f, pusat[1] + sinf(i * 0.628f) * r * 9.0f, tanah + 0.5f };
-                ledak(q, r == 1 ? 4 : 5); ptfx("exp_grd_petrol_pump", q, 2.0f); api(q);
+        ledak(pusat, 5); ptfx("exp_grd_petrol_pump", pusat, 8.0f);
+        for (int r = 1; r <= 3; r++)
+            for (int i = 0; i < 12; i++) {
+                float a = i * 0.523599f + r * 0.18f;
+                float q[3] = { pusat[0] + cosf(a) * r * 8.0f, pusat[1] + sinf(a) * r * 8.0f, tanah + 0.5f };
+                ledak(q, r == 1 ? 4 : 5); ptfx("exp_grd_petrol_pump", q, 2.5f + r * 0.4f); api(q);
             }
         for (int i = 0; i < n; i++) { float k[3]; if (posisi(ped[i], k)) { hajar(ped[i], 500); native("START_ENTITY_FIRE", A(ped[i])); dorong(ped[i], pusat, k, 60.0f); } }
         for (int i = 0; i < nm; i++) { float k[3]; if (posisi(mobil[i], k)) { ledak(k, 4); dorong(mobil[i], pusat, k, 40.0f); } }
@@ -798,6 +799,30 @@ static void auraRantai(int me, int now) {
         for (int i = 0; i < 16; i++) {
             float q[3] = { pusat[0] + cosf(i * 0.393f - putar * 3.0f) * lebar, pusat[1] + sinf(i * 0.393f - putar * 3.0f) * lebar, tanah + tinggi };
             apiTaruh(q);
+        }
+        // Gelombang kejut bertingkat: cincin api melebar dari kaki jamur.
+        if (t >= 6100 && t < 11200) {
+            float umur = (t - 6100) / 5100.0f;
+            for (int r = 0; r < 3; r++) {
+                float rad = 5.0f + umur * (25.0f + r * 11.0f) + r * 3.0f;
+                float z = tanah + 0.25f + r * 0.45f;
+                for (int i = 0; i < 12; i++) {
+                    float a = i * 0.523599f + putar * (r % 2 ? -1.0f : 1.0f);
+                    float b = a + 0.523599f;
+                    float x[3] = { pusat[0] + cosf(a) * rad, pusat[1] + sinf(a) * rad, z };
+                    float y[3] = { pusat[0] + cosf(b) * rad, pusat[1] + sinf(b) * rad, z };
+                    garis(x, y);
+                }
+            }
+        }
+        // Kolom asap panas dan percikan di sisi awan jamur.
+        if (t >= 6200 && t < 10800 && now >= asap) {
+            asap = now + 300;
+            for (int i = 0; i < 3; i++) {
+                float a = putar * 1.7f + i * 2.0944f;
+                float q[3] = { pusat[0] + cosf(a) * lebar * 0.62f, pusat[1] + sinf(a) * lebar * 0.62f, tanah + tinggi * (0.55f + 0.12f * i) };
+                ptfx("exp_grd_molotov", q, 4.5f);
+            }
         }
         if (now >= asap && t < 11000) {
             asap = now + 220;
@@ -1602,8 +1627,13 @@ static void efekAmuk(int me, int now) {
         if (tahap < 2) {
             tahap = 2;
             hapusMeteor();
-            ledak(c, 5); ptfx("exp_grd_petrol_pump", c, 9.0f);
-            for (int i = 1; i <= 6; i++) { float q[3] = { c[0], c[1], c[2] + i * 5.0f }; ptfx("exp_grd_petrol_pump", q, 5.0f); }
+            ledak(c, 5); ptfx("exp_grd_petrol_pump", c, 12.0f);
+            for (int i = 1; i <= 8; i++) { float q[3] = { c[0], c[1], c[2] + i * 5.0f }; ptfx("exp_grd_petrol_pump", q, 5.5f + i * 0.35f); }
+            for (int i = 0; i < 12; i++) {
+                float a = i * 0.523599f;
+                float q[3] = { c[0] + cosf(a) * 13.0f, c[1] + sinf(a) * 13.0f, c[2] - 0.7f };
+                ledak(q, 5); ptfx("exp_grd_petrol_pump", q, 3.0f);
+            }
             int n = sekitar(me, 40.0f, ped);
             for (int i = 0; i < n; i++) { float k[3]; if (posisi(ped[i], k)) { hajar(ped[i], 500); native("START_ENTITY_FIRE", A(ped[i])); dorong(ped[i], c, k, 70.0f); } }
             camKick(1.8f, "LARGE_EXPLOSION_SHAKE");
@@ -1624,6 +1654,30 @@ static void efekAmuk(int me, int now) {
         for (int i = 0; i < 20; i++) {
             float q[3] = { c[0] + cosf(i * 0.314f + putar) * lebar, c[1] + sinf(i * 0.314f + putar) * lebar, c[2] + tinggi };
             apiTaruh(q);
+        }
+        // Tiga cincin shockwave raksasa yang merambat keluar dari pusat kiamat.
+        if (t >= 5000 && t < 9500) {
+            float umur = (t - 5000) / 4500.0f;
+            for (int r = 0; r < 3; r++) {
+                float rad = 8.0f + umur * (32.0f + r * 13.0f) + r * 4.0f;
+                float z = c[2] - 0.75f + r * 0.55f;
+                for (int i = 0; i < 14; i++) {
+                    float a = i * 0.448799f + putar * (r % 2 ? -1.0f : 1.0f);
+                    float b = a + 0.448799f;
+                    float x[3] = { c[0] + cosf(a) * rad, c[1] + sinf(a) * rad, z };
+                    float y[3] = { c[0] + cosf(b) * rad, c[1] + sinf(b) * rad, z };
+                    garis(x, y);
+                }
+            }
+        }
+        // Semburan tambahan di bawah tudung awan agar jamur terlihat berlapis.
+        if (t >= 5100 && t < 9000 && now >= asap) {
+            asap = now + 320;
+            for (int i = 0; i < 4; i++) {
+                float a = putar * 1.4f + i * 1.5708f;
+                float q[3] = { c[0] + cosf(a) * lebar * 0.72f, c[1] + sinf(a) * lebar * 0.72f, c[2] + tinggi * (0.58f + 0.06f * i) };
+                ptfx("exp_grd_molotov", q, 5.0f);
+            }
         }
         if (now >= asap && t < 9000) {
             asap = now + 220;
