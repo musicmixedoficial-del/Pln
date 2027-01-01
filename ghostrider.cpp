@@ -157,7 +157,7 @@ static void garis(const float* a, const float* b) {
     float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
     float pj = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (pj < 0.01f) return;
-    int jenis = pj < 0.45f ? 0 : (g_dimensi && pj >= 3.0f ? 2 : 1);  // tebelnya disamain, giant cuma buat dimensi
+    int jenis = pj < 0.2f ? 0 : (g_dimensi && pj >= 3.0f ? 2 : 1);  // julio kekecilan, cuma buat lilitan leher
     int n = (int)ceilf(pj / MATA[jenis].panjang);
     float ry = -asinf(d[2] / pj) * 57.29578f, rz = atan2f(d[1], d[0]) * 57.29578f;
     for (int k = 0; k < n; k++) {
@@ -231,7 +231,7 @@ static void jalanPegang(int me, int now) {
 static void auraRantai(int me, int now) {
     float p[3], tangan[3];
     if (!posisi(me, p)) return;
-    if (g_modeRantai) {
+    if (g_modeRantai && !g_pegang && !g_dimensi && !g_prop && now >= g_rantaiSampai) {
         float depan[3];
         const uint64_t in[] = { A(me) };
         if (tulang(me, 57005, tangan) && vektor("GET_ENTITY_FORWARD_VECTOR", in, 1, depan)) {
@@ -246,7 +246,7 @@ static void auraRantai(int me, int now) {
                 float turun = i < 3 ? i / 3.0f : 1.0f;  // jatuh ke tanah terus nyeret
                 titik[2] = tangan[2] + (p[2] - 0.93f - tangan[2]) * turun;
                 garis(lalu, titik);
-                if (bara && i % 2 == 0) ptfx("exp_grd_molotov", titik, 0.12f);
+                if (bara && i % 4 == 0) ptfx("exp_grd_molotov", titik, 0.08f);  // apinya jangan nutupin rantai
                 memcpy(lalu, titik, sizeof(lalu));
             }
         }
@@ -591,8 +591,8 @@ static const Gerak GERAK[] = {  // urutan sama kayak JURUS
     { MOB, "push_forward2", nullptr, nullptr, 500, nullptr },          // mobil neraka
     {},                                                                // amukan
     {},                                                                // mode rantai
-    { MOB, "crush_force", nullptr, nullptr, 500, nullptr },            // cekik neraka
-    { MOB, "forcethrow", nullptr, nullptr, 400, nullptr },             // kendali rantai
+    { "ghost_skill2", "chain_throw", nullptr, nullptr, 500, nullptr },  // cekik neraka
+    { "ghost_skill2", "chain_throw", nullptr, nullptr, 500, nullptr },  // kendali rantai
     { MOB, "shockwaves", nullptr, nullptr, 300, nullptr },             // dimensi rantai
 };
 static_assert(sizeof(GERAK) / sizeof(GERAK[0]) == JUMLAH, "GERAK harus sama panjang");
@@ -645,6 +645,7 @@ static void jalanCast(int me, int now) {
     g_pilih = g_castJurus;
     jurus(me, now);
     g_pilih = dipilih;
+    if (now < g_rantaiSampai) hapusProp();  // biar gak dobel
     g_propHapus = now + 900;
 }
 
@@ -695,8 +696,9 @@ EXPORT void luvhub_plugin_tick() {
 
     // cek sementara: 1 = model kebaca game, 0 = gak ada. Hapus kalo udah beres
     auto ada = [](const char* m) { return native("IS_MODEL_IN_CDIMAGE", A(native("GET_HASH_KEY", S(m)))) & 0xff; };
-    char cek[32];
-    snprintf(cek, sizeof(cek), "skin:%d rantai:%d", ada("ghostbleber"), ada("gr_chain_large"));
+    char cek[64];  // ada = kedaftar, load = kebaca, obj = potongan yang kebikin
+    int muat_large = native("HAS_MODEL_LOADED", A(native("GET_HASH_KEY", S("gr_chain_large")))) & 0xff;
+    snprintf(cek, sizeof(cek), "skin:%d rantai ada:%d load:%d obj:%d", ada("ghostbleber"), ada("gr_chain_large"), muat_large, g_pakai);
     tulis(cek, 0.5f, 0.86f, 0.4f);
 }
 
