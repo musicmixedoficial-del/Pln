@@ -935,17 +935,20 @@ static int g_camWaktu = 0;  // terakhir kali kamera sinematik dipake
 #define KAMERA_SINEMATIK 1  // ganti 0 kalo kamera masih nyangkut
 static bool g_camPemain = false;  // lagi muterin kamera pemain (cuma pas berubah)
 static void tutupKamera(int halus) {
-    (void)halus;
+    // Selalu kirim perintah lepas, walaupun flag internal sudah false.
+    // Ini memulihkan gameplay camera kalau state native dan state plugin sempat tidak sinkron.
+    bool perluJadwalLepas = g_camNyala || g_camPemain;
     if (g_camPemain) {
         g_camPemain = false;
         native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));
         native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(0.0f), F(1.0f));
     }
-    if (!g_camNyala) return;
-    // lepas halus ke pemain; kameranya JANGAN dihancurin di frame yang sama, dipake ulang
-    native("RENDER_SCRIPT_CAMS", A(0), A(1), A(300), A(1), A(0), A(0));
+
+    int transisi = halus > 0 ? halus : 300;
+    native("RENDER_SCRIPT_CAMS", A(0), A(1), A(transisi), A(1), A(0), A(0));
     g_camNyala = false;
-    g_lepasSampai = native("GET_GAME_TIMER") + 1500;
+    g_camWaktu = 0;
+    if (perluJadwalLepas) g_lepasSampai = native("GET_GAME_TIMER") + 1600;
 }
 static void nyalakanKamera() {
     g_camWaktu = native("GET_GAME_TIMER");
@@ -1914,7 +1917,11 @@ static void mulaiSinema(int me, int now, int lama) {
 static void sinema(int me, int now) {
     if (!g_sinemaSampai) return;
     float p[3];
-    if (now >= g_sinemaSampai || !posisi(me, p)) { g_sinemaSampai = 0; tutupKamera(0); return; }
+    if (now >= g_sinemaSampai || !posisi(me, p)) {
+        g_sinemaSampai = 0;
+        tutupKamera(0);
+        return;
+    }
     int t = now - g_sinemaMulai;
     if (g_cast) kamera(p, 35.0f + t * 0.06f, 3.0f - t * 0.001f, 0.3f, 0.3f, 45.0f);  // ancang-ancang: muter mendekat
     else kamera(p, -30.0f, 4.5f, 0.9f, 0.2f, 60.0f);                                  // lepas: mundur, liat dampaknya
@@ -1991,13 +1998,18 @@ EXPORT void luvhub_plugin_tick() {
         return;
     }
     if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi && !g_kiamat && !g_ubah) tutupKamera(0);
-    if (g_camNyala && now - g_camWaktu > 300) tutupKamera(0);  // pengaman: kamera nyangkut
-    if (!g_camNyala && g_cam && now >= g_lepasSampai) {  // baru dihancurin setelah bener-bener lepas
+    // Pengaman hanya menutup kamera bila tidak ada adegan aktif.
+    // Jangan memakai timeout 300 ms saat adegan berjalan: pada time-scale rendah
+    // beberapa jurus bisa membuat timer/gameplay tick tidak seirama.
+    bool adeganKameraAktif = g_mulai || g_tatap || g_sinemaSampai || g_dimensi || g_kiamat || g_ubah;
+    if (g_camNyala && !adeganKameraAktif && g_camWaktu && now - g_camWaktu > 900)
+        tutupKamera(0);
+
+    if (!g_camNyala && g_cam && now >= g_lepasSampai) {
         native("SET_CAM_ACTIVE", A(g_cam), A(0));
         native("DESTROY_CAM", A(g_cam), A(0));
         g_cam = 0;
     }
-    if (!g_camNyala && now < g_lepasSampai && now > g_lepasSampai - 1150) native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));
     static bool bersih = false;  // sekali: lepas kamera nyangkut sisa versi lama
     if (!bersih) { bersih = true; native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0)); native("DESTROY_ALL_CAMS", A(0)); }
     if (proses(me, now)) return;
