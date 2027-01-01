@@ -85,14 +85,23 @@ static int g_susul = 0, g_susulMulai = 0;
 static int g_kiamat = 0, g_badai = 0, g_badaiJurus = 0;  // adegan kiamat & efek rantai amukan
 static float g_pusatKiamat[3], g_pusatBadai[3];
 static int g_ubah = 0;  // adegan masuk mode amukan
-static int g_meteor = 0;  // batu meteor raksasa buat kiamat
+static int g_meteor[5] = {0};  // gugusan batu biar jadi meteor raksasa
 static void hapusMeteor() {
-    if (!g_meteor) return;
-    native("SET_ENTITY_AS_MISSION_ENTITY", A(g_meteor), A(1), A(1));
-    native("SET_ENTITY_VISIBLE", A(g_meteor), A(0), A(0));
-    uint64_t h[1] = { A(g_meteor) };
-    native("DELETE_ENTITY", (uint64_t)(uintptr_t)h);
-    g_meteor = 0;
+    for (int i = 0; i < 5; i++) {
+        if (!g_meteor[i]) continue;
+        native("SET_ENTITY_AS_MISSION_ENTITY", A(g_meteor[i]), A(1), A(1));
+        native("SET_ENTITY_VISIBLE", A(g_meteor[i]), A(0), A(0));
+        uint64_t h[1] = { A(g_meteor[i]) };
+        native("DELETE_ENTITY", (uint64_t)(uintptr_t)h);
+        g_meteor[i] = 0;
+    }
+}
+static int modelMeteor() {  // pake model pertama yang ada di game
+    for (const char* m : { "prop_asteroid_01", "prop_rock_4_big2", "prop_test_boulder_01" }) {
+        int h = native("GET_HASH_KEY", S(m));
+        if (native("IS_MODEL_IN_CDIMAGE", A(h)) & 0xff) return h;
+    }
+    return native("GET_HASH_KEY", S("prop_asteroid_01"));
 }
 static float g_susulKe[3], g_susulDari[3];
 static bool g_modeRantai = false;
@@ -924,18 +933,47 @@ static bool g_camNyala = false;
 static int g_lepasSampai = 0;
 static int g_camWaktu = 0;  // terakhir kali kamera sinematik dipake
 #define KAMERA_SINEMATIK 1  // ganti 0 kalo kamera masih nyangkut
+static bool g_camPemain = false;  // lagi muterin kamera pemain (cuma pas berubah)
 static void tutupKamera(int halus) {
     (void)halus;
+    if (g_camPemain) {
+        g_camPemain = false;
+        native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));
+        native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(0.0f), F(1.0f));
+    }
     if (!g_camNyala) return;
-    native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));
-    native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(0.0f), F(1.0f));
+    // lepas halus ke pemain; kameranya JANGAN dihancurin di frame yang sama, dipake ulang
+    native("RENDER_SCRIPT_CAMS", A(0), A(1), A(300), A(1), A(0), A(0));
     g_camNyala = false;
+    g_lepasSampai = native("GET_GAME_TIMER") + 1500;
 }
-// sinematik pake kamera pemain doang (gak bikin kamera baru, jadi gak bisa nyangkut). sudut 0 = dari depan
+static void nyalakanKamera() {
+    g_camWaktu = native("GET_GAME_TIMER");
+    if (g_camNyala) return;
+    if (!g_cam || !(native("DOES_CAM_EXIST", A(g_cam)) & 0xff)) g_cam = native("CREATE_CAM", S("DEFAULT_SCRIPTED_CAMERA"), A(1));
+    native("SET_CAM_ACTIVE", A(g_cam), A(1));
+    native("RENDER_SCRIPT_CAMS", A(1), A(1), A(500), A(1), A(0), A(0));
+    g_camNyala = true;
+}
+// kamera bebas: posisi + titik yang disorot
+static void kameraLihat(const float* dari, const float* ke, float fov) {
+    if (!KAMERA_SINEMATIK) return;
+    nyalakanKamera();
+    native("SET_CAM_COORD", A(g_cam), F(dari[0]), F(dari[1]), F(dari[2]));
+    native("POINT_CAM_AT_COORD", A(g_cam), F(ke[0]), F(ke[1]), F(ke[2]));
+    native("SET_CAM_FOV", A(g_cam), F(fov));
+}
+// kamera muterin titik p: sudut 0 = dari depan
 static void kamera(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov) {
+    float r = (g_hadap + sudut) * 0.0174533f;
+    float dari[3] = { p[0] - sinf(r) * jarak, p[1] + cosf(r) * jarak, p[2] + tinggi };
+    float ke[3] = { p[0], p[1], p[2] + lihat };
+    kameraLihat(dari, ke, fov);
+}
+static void kameraPemain(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov) {
     (void)p; (void)fov;
     if (!KAMERA_SINEMATIK) return;
-    g_camNyala = true;
+    g_camPemain = true;
     g_camWaktu = native("GET_GAME_TIMER");
     const uint64_t in[] = { A(native("PLAYER_PED_ID")) };
     uint64_t out[8] = {0};
@@ -1047,11 +1085,11 @@ static bool proses(int me, int now) {
     native("DRAW_LIGHT_WITH_RANGE", F(p[0]), F(p[1]), F(p[2] + 0.8f), A(255), A(100), A(0), F(4.0f + t * 0.002f), F(2.0f + denyut * 10.0f));
 
     // kamera
-    if (t < 1600) kamera(p, 25.0f, 2.6f - t * 0.0006f, 0.2f, 0.2f, 45.0f);               // mendekat dari depan
-    else if (t < 3000) kamera(p, 75.0f, 1.6f, -0.1f, 0.0f, 35.0f);                         // close up tangan
-    else if (t < 4600) kamera(p, 75.0f - (t - 3000) * 0.09f, 2.8f, 0.3f, 0.4f, 45.0f);    // muter ke depan
-    else if (t < 5800) kamera(p, -10.0f, 2.2f + (t - 4600) * 0.0012f, -0.6f, 0.5f, 55.0f);
-    else kamera(p, -35.0f + (t - 5800) * 0.03f, 3.6f, -0.7f, 0.1f, 60.0f);               // rendah, nyorot hantaman               // dari bawah, mundur
+    if (t < 1600) kameraPemain(p, 25.0f, 2.6f - t * 0.0006f, 0.2f, 0.2f, 45.0f);               // mendekat dari depan
+    else if (t < 3000) kameraPemain(p, 75.0f, 1.6f, -0.1f, 0.0f, 35.0f);                         // close up tangan
+    else if (t < 4600) kameraPemain(p, 75.0f - (t - 3000) * 0.09f, 2.8f, 0.3f, 0.4f, 45.0f);    // muter ke depan
+    else if (t < 5800) kameraPemain(p, -10.0f, 2.2f + (t - 4600) * 0.0012f, -0.6f, 0.5f, 55.0f);
+    else kameraPemain(p, -35.0f + (t - 5800) * 0.03f, 3.6f, -0.7f, 0.1f, 60.0f);               // rendah, nyorot hantaman               // dari bawah, mundur
 
     if (t > 7200) {
         g_mulai = 0;
@@ -1503,7 +1541,7 @@ static void efekAmuk(int me, int now) {
     if (t < 4800) {
         if (jalanKaki && tahap == 0) { tahap = 1; gerak(me, "anim@mp_fm_event@intro", "beast_transform", 2); }
         float u = ease(t / 2800.0f);
-        int batu = native("GET_HASH_KEY", S("prop_asteroid_01"));
+        int batu = modelMeteor();
         native("REQUEST_MODEL", A(batu));
         for (int l = 0; l < 4; l++) lilit(c, 12.0f - 8.0f * u + l, l * 4.0f * u - 0.8f, 4.0f * u, (l % 2 ? -putar : putar) * 2.0f);
         int n = sekitar(me, 30.0f, ped);
@@ -1528,18 +1566,24 @@ static void efekAmuk(int me, int now) {
             }
             float jatuh = (t - 3000) / 1800.0f, sisa = 1.0f - jatuh * jatuh;
             float m[3] = { c[0] + 35.0f * sisa, c[1] + 20.0f * sisa, c[2] + 70.0f * sisa };
-            if (!g_meteor && (native("HAS_MODEL_LOADED", A(batu)) & 0xff)) {
-                g_meteor = native("CREATE_OBJECT", A(batu), F(m[0]), F(m[1]), F(m[2]), A(0), A(0), A(0));
-                if (g_meteor) native("SET_ENTITY_COLLISION", A(g_meteor), A(0), A(0));
-            }
-            if (g_meteor) {
-                native("SET_ENTITY_COORDS_NO_OFFSET", A(g_meteor), F(m[0]), F(m[1]), F(m[2]), A(0), A(0), A(0));
-                native("SET_ENTITY_ROTATION", A(g_meteor), F(t * 0.2f), F(t * 0.13f), F(0.0f), A(2), A(1));
+            static const float G[5][3] = { {0,0,0}, {2.2f,0.6f,0.8f}, {-1.8f,1.6f,-0.5f}, {0.4f,-2.1f,0.6f}, {-0.7f,-0.4f,2.3f} };
+            for (int i = 0; i < 5; i++) {
+                float q[3] = { m[0] + G[i][0], m[1] + G[i][1], m[2] + G[i][2] };
+                if (!g_meteor[i] && (native("HAS_MODEL_LOADED", A(batu)) & 0xff)) {
+                    g_meteor[i] = native("CREATE_OBJECT", A(batu), F(q[0]), F(q[1]), F(q[2]), A(0), A(0), A(0));
+                    if (g_meteor[i]) {
+                        native("SET_ENTITY_COLLISION", A(g_meteor[i]), A(0), A(0));
+                        native("SET_ENTITY_LOD_DIST", A(g_meteor[i]), A(1000));
+                    }
+                }
+                if (!g_meteor[i]) continue;
+                native("SET_ENTITY_COORDS_NO_OFFSET", A(g_meteor[i]), F(q[0]), F(q[1]), F(q[2]), A(0), A(0), A(0));
+                native("SET_ENTITY_ROTATION", A(g_meteor[i]), F(t * 0.2f + i * 70.0f), F(t * 0.13f + i * 40.0f), F(0.0f), A(2), A(1));
             }
             static int ekor = 0;
             if (now >= ekor) {  // bola api + ekor
                 ekor = now + 90;
-                for (int i = 0; i < 4; i++) { float q[3] = { m[0] + i * 2.5f, m[1] + i * 1.4f, m[2] + i * 5.0f }; ptfx("exp_grd_petrol_pump", q, 3.5f - i * 0.6f); }
+                for (int i = 1; i < 5; i++) { float q[3] = { m[0] + i * 2.5f, m[1] + i * 1.4f, m[2] + i * 5.0f }; ptfx("exp_grd_petrol_pump", q, 3.5f - i * 0.6f); }
             }
             native("DRAW_LIGHT_WITH_RANGE", F(m[0]), F(m[1]), F(m[2]), A(255), A(120), A(20), F(60.0f), F(30.0f));
             camKick(0.2f + jatuh * 0.5f, "SMALL_EXPLOSION_SHAKE");
@@ -1584,7 +1628,12 @@ static void efekAmuk(int me, int now) {
     }
     if (t < 1500) kamera(c, 10.0f, 3.5f - t * 0.0008f, -0.6f, 0.5f, 45.0f);            // muka Ghost Rider dari bawah
     else if (t < 3000) kamera(c, 40.0f + (t - 1500) * 0.08f, 17.0f, 4.0f, 4.0f, 60.0f);  // muter liat rantai
-    else if (t < 4800) kamera(c, 180.0f, 24.0f, 1.0f, 18.0f - (t - 3000) * 0.009f, 70.0f);  // dongak liat meteor turun
+    else if (t < 4800) {  // sorot meteornya langsung dari jauh
+        float jatuh = (t - 3000) / 1800.0f, sisa = 1.0f - jatuh * jatuh, h = g_hadap * 0.0174533f;
+        float ke[3] = { c[0] + 35.0f * sisa, c[1] + 20.0f * sisa, c[2] + 70.0f * sisa };
+        float dari[3] = { c[0] + sinf(h) * 40.0f, c[1] - cosf(h) * 40.0f, c[2] + 14.0f };
+        kameraLihat(dari, ke, 60.0f);
+    }
     else {
         float v = ease((t - 4800) / 1500.0f);
         kamera(c, 160.0f + (t - 4800) * 0.01f, 20.0f + 38.0f * v, 6.0f + 32.0f * v, 4.0f + 12.0f * v, 65.0f);
@@ -1771,7 +1820,7 @@ EXPORT bool luvhub_plugin_init() {
     g_sinemaMulai = g_sinemaSampai = 0;
     g_korban = g_pegang = g_pegangMulai = g_dimensi = 0;
     g_kiamat = g_badai = g_ubah = 0;
-    g_meteor = 0;
+    memset(g_meteor, 0, sizeof(g_meteor));
     g_ulur = g_ulurMulai = g_ulurLalu = g_ulurPercik = 0;
     g_tekan = g_ulurPegang = false;
     return g_call != nullptr;
@@ -1943,6 +1992,12 @@ EXPORT void luvhub_plugin_tick() {
     }
     if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi && !g_kiamat && !g_ubah) tutupKamera(0);
     if (g_camNyala && now - g_camWaktu > 300) tutupKamera(0);  // pengaman: kamera nyangkut
+    if (!g_camNyala && g_cam && now >= g_lepasSampai) {  // baru dihancurin setelah bener-bener lepas
+        native("SET_CAM_ACTIVE", A(g_cam), A(0));
+        native("DESTROY_CAM", A(g_cam), A(0));
+        g_cam = 0;
+    }
+    if (!g_camNyala && now < g_lepasSampai && now > g_lepasSampai - 1150) native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));
     static bool bersih = false;  // sekali: lepas kamera nyangkut sisa versi lama
     if (!bersih) { bersih = true; native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0)); native("DESTROY_ALL_CAMS", A(0)); }
     if (proses(me, now)) return;
@@ -2007,6 +2062,11 @@ EXPORT void luvhub_plugin_unload() {
     tutupSuara();
     tutupTatap();
     tutupKamera(0);
+    if (g_cam) {  // plugin dicopot: langsung lepas total
+        native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));
+        native("DESTROY_CAM", A(g_cam), A(0));
+        g_cam = 0;
+    }
     hapusMeteor();
     if (g_lambat) waktuNormal();
     if (g_mulai) { tegak(native("PLAYER_PED_ID")); kebal(native("PLAYER_PED_ID"), 0); tutupKamera(0); waktuNormal(); }
