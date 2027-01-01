@@ -693,13 +693,23 @@ static void auraRantai(int me, int now) {
         float buka = ease(t / 1200.0f);
         // dua cincin raksasa 20m + pilar rantai
         for (int r = 0; r < 2; r++) {
-            float rad = (r ? 20.0f : 11.0f) * buka, s0 = r ? -putar : putar;
+            float rad = (r ? 34.0f : 18.0f) * buka, s0 = r ? -putar : putar;
             for (int i = 0; i < 6; i++) {
                 float s1 = s0 + i * 1.0472f, s2 = s1 + 1.0472f;
                 float x[3] = { pusat[0] + cosf(s1) * rad, pusat[1] + sinf(s1) * rad, tanah };
                 float y[3] = { pusat[0] + cosf(s2) * rad, pusat[1] + sinf(s2) * rad, tanah };
                 garis(x, y);
                 if (r) { float atas[3] = { x[0], x[1], tanah + 14.0f * buka }; garis(x, atas); apiTaruh(atas); }
+            }
+        }
+        // Segel rantai di tanah: 12 garis radial + cincin luar, seperti pola rantai pada referensi.
+        if (t > 500) {
+            float segel = ease((t - 500) / 1800.0f);
+            for (int i = 0; i < 12; i++) {
+                float a = putar * (i % 2 ? -0.45f : 0.45f) + i * 0.523599f;
+                float dalam[3] = { pusat[0] + cosf(a) * 3.0f, pusat[1] + sinf(a) * 3.0f, tanah + 0.08f };
+                float luar[3] = { pusat[0] + cosf(a) * 34.0f * segel, pusat[1] + sinf(a) * 34.0f * segel, tanah + 0.08f };
+                garis(dalam, luar);
             }
         }
         if (t > 1200) {  // sedot semua ke tengah
@@ -726,16 +736,16 @@ static void auraRantai(int me, int now) {
     }
     if (t >= 6000 && udahLedak != g_dimensi) {  // NUKLIR
         udahLedak = g_dimensi;
-        ledak(pusat, 5); ptfx("exp_grd_petrol_pump", pusat, 8.0f);
+        ledak(pusat, 5); ptfx("exp_grd_petrol_pump", pusat, 12.0f);
         for (int r = 1; r <= 3; r++)
             for (int i = 0; i < 12; i++) {
                 float a = i * 0.523599f + r * 0.18f;
                 float q[3] = { pusat[0] + cosf(a) * r * 8.0f, pusat[1] + sinf(a) * r * 8.0f, tanah + 0.5f };
-                ledak(q, r == 1 ? 4 : 5); ptfx("exp_grd_petrol_pump", q, 2.5f + r * 0.4f); api(q);
+                ledak(q, r == 1 ? 4 : 5); ptfx("exp_grd_petrol_pump", q, 3.0f + r * 0.55f); api(q);
             }
         for (int i = 0; i < n; i++) { float k[3]; if (posisi(ped[i], k)) { hajar(ped[i], 500); native("START_ENTITY_FIRE", A(ped[i])); dorong(ped[i], pusat, k, 60.0f); } }
         for (int i = 0; i < nm; i++) { float k[3]; if (posisi(mobil[i], k)) { ledak(k, 4); dorong(mobil[i], pusat, k, 40.0f); } }
-        camKick(1.5f, "LARGE_EXPLOSION_SHAKE");
+        camKick(1.8f, "LARGE_EXPLOSION_SHAKE");
         native("SET_TIME_SCALE", F(0.25f));
         g_lambat = now + 500;
     }
@@ -761,7 +771,7 @@ static void auraRantai(int me, int now) {
     if (gelombang < 3 && t >= 6600 + gelombang * 600) {  // ledakan susulan, makin lebar
         float rad = 14.0f + gelombang * 7.0f;
         for (int i = 0; i < 8; i++) {
-            float q[3] = { pusat[0] + cosf(i * 0.785f + gelombang * 0.4f) * rad, pusat[1] + sinf(i * 0.785f + gelombang * 0.4f) * rad, tanah + 0.5f };
+            float q[3] = { pusat[0] + cosf(i * 0.523599f + gelombang * 0.4f) * rad, pusat[1] + sinf(i * 0.523599f + gelombang * 0.4f) * rad, tanah + 0.5f };
             ledak(q, 5); ptfx("exp_grd_petrol_pump", q, 2.5f); api(q);
         }
         camKick(1.2f, "LARGE_EXPLOSION_SHAKE");
@@ -787,7 +797,7 @@ static void auraRantai(int me, int now) {
         }
     }
     if (t >= 6000) {  // jamur api: batang naik, kepala melebar, rantai terbakar di dalemnya
-        float u = ease((t - 6000) / 2000.0f), tinggi = 4.0f + 24.0f * u, lebar = 4.0f + 9.0f * u;
+        float u = ease((t - 6000) / 2000.0f), tinggi = 5.0f + 34.0f * u, lebar = 5.0f + 17.0f * u;
         for (int i = 0; i < 6; i++) {  // rantai dulu dikit api, sisanya di tepi kepala
             float s1 = putar * 2.0f + i * 1.0472f;
             float bawah[3] = { pusat[0] + cosf(s1) * 2.0f, pusat[1] + sinf(s1) * 2.0f, tanah };
@@ -1623,12 +1633,12 @@ static void efekAmuk(int me, int now) {
             camKick(0.2f + jatuh * 0.5f, "SMALL_EXPLOSION_SHAKE");
         }
     } else {
-        float u = ease((t - 4800) / 2000.0f), tinggi = 5.0f + 28.0f * u, lebar = 5.0f + 11.0f * u;
+        float u = ease((t - 4800) / 2000.0f), tinggi = 6.0f + 38.0f * u, lebar = 6.0f + 19.0f * u;
         if (tahap < 2) {
             tahap = 2;
             hapusMeteor();
-            ledak(c, 5); ptfx("exp_grd_petrol_pump", c, 12.0f);
-            for (int i = 1; i <= 8; i++) { float q[3] = { c[0], c[1], c[2] + i * 5.0f }; ptfx("exp_grd_petrol_pump", q, 5.5f + i * 0.35f); }
+            ledak(c, 5); ptfx("exp_grd_petrol_pump", c, 16.0f);
+            for (int i = 1; i <= 10; i++) { float q[3] = { c[0], c[1], c[2] + i * 5.5f }; ptfx("exp_grd_petrol_pump", q, 6.0f + i * 0.45f); }
             for (int i = 0; i < 12; i++) {
                 float a = i * 0.523599f;
                 float q[3] = { c[0] + cosf(a) * 13.0f, c[1] + sinf(a) * 13.0f, c[2] - 0.7f };
