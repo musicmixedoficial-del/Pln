@@ -47,6 +47,7 @@ static bool kena(int me, const float* a, const float* b, float* titik) {
     return true;
 }
 static void ptfx(const char* nama, const float* p, float skala) {
+    skala *= 1.4f;  // gedein semua efek di sini
     native("REQUEST_NAMED_PTFX_ASSET", S("core"));
     if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
     native("USE_PARTICLE_FX_ASSET", S("core"));
@@ -67,7 +68,7 @@ static void camKick(float kuat, const char* jenis) { native("SHAKE_GAMEPLAY_CAM"
 static const char* JURUS[] = {"Aura Api", "Motor Neraka", "Jejak Api", "Naik Tembok", "Jalan di Air", "Cambuk Api",
     "Tarik Orang", "Tarik Mobil", "Puteran Rantai", "Ayun Rantai", "Rantai Meledak", "Tatapan Penebusan", "Napas Api",
     "Bola Api", "Tinju Api", "Hantam Tanah", "Hujan Api", "Mobil Neraka", "Amukan",
-    "Mode Rantai", "Cekik Neraka", "Kendali Rantai", "Dimensi Rantai"};  // + Berubah = 24
+    "Mode Rantai", "Cekik Neraka", "Kendali Rantai", "Dimensi Rantai", "Meteor Neraka"};  // + Berubah = 25
 static const int JUMLAH = sizeof(JURUS) / sizeof(JURUS[0]);
 static bool g_on = false, g_aura = false, g_jejak = false, g_tembok = false, g_air = false, g_amuk = false;
 static int g_pilih = 0, g_asli = 0, g_gantiSampai = 0, g_tuju = 0, g_apiKepala = 0, g_motor = 0, g_motorSampai = 0, g_jeda = 0, g_jedaApi = 0;
@@ -100,6 +101,7 @@ static void ikat(int ent) {
     g_rantaiSampai = g_rantaiMulai + 2500;
 }
 static void garis(const float* a, const float* b);
+#define JARAK_RANTAI 89.0f  // meter, jangkauan mode rantai
 static void rantaiHidup(const float* a, const float* b, int now, float ombak, float lengkung, float tanah);
 static float g_sisi = 1.0f;  // arah sabetan, gantian kiri kanan
 static bool tulang(int ped, int id, float* p);
@@ -233,12 +235,13 @@ static void garis(const float* a, const float* b) {
     float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
     float pj = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (pj < 0.01f) return;
-    float s = 1.0f - g_sisaApi;  // satu api tiap 1 m, biar nyampe ujung
-    for (; s <= pj; s += 1.0f) {
+    const float sela = g_modeRantai ? 3.0f : 1.0f;  // jarak antar api
+    float s = sela - g_sisaApi;
+    for (; s <= pj; s += sela) {
         float q[3] = { a[0] + d[0] * s / pj, a[1] + d[1] * s / pj, a[2] + d[2] * s / pj };
         apiTaruh(q);
     }
-    g_sisaApi = pj - (s - 1.0f);
+    g_sisaApi = pj - (s - sela);
     int jenis = pj < 0.2f ? 0 : (g_dimensi && pj >= 3.0f ? 2 : 1);  // julio kekecilan, cuma buat lilitan leher
     int n = (int)ceilf(pj / MATA[jenis].panjang);
     float ry = -asinf(d[2] / pj) * 57.29578f, rz = atan2f(d[1], d[0]) * 57.29578f;
@@ -337,9 +340,12 @@ static void animLempar(int me) {  // 3 gaya gantian, badan atas doang
     if (!(native("HAS_ANIM_DICT_LOADED", S(D[i])) & 0xff)) i = 0;
     bool ada = native("HAS_ANIM_DICT_LOADED", S(D[i])) & 0xff;
     native("TASK_PLAY_ANIM", A(me), S(ada ? D[i] : "ghost_skill2"), S(ada ? K[i] : "chain_throw"),
-           F(6.0f), F(-3.0f), A(1000), A(48), F(0.0f), A(0), A(0), A(0));
+           F(10.0f), F(-2.5f), A(1000), A(48), F(0.0f), A(0), A(0), A(0));
     float tangan[3];
-    if (tulang(me, 57005, tangan)) ptfx("exp_grd_molotov", tangan, 0.4f);  // tangan nyala
+    if (tulang(me, 57005, tangan)) ptfx("exp_grd_molotov", tangan, i == 2 ? 0.9f : 0.5f);  // tangan nyala, hit ke-3 paling gede
+    if (tulang(me, 18905, tangan)) ptfx("exp_grd_molotov", tangan, 0.25f);
+    float dada[3];
+    if (posisi(me, dada)) native("DRAW_LIGHT_WITH_RANGE", F(dada[0]), F(dada[1]), F(dada[2] + 0.5f), A(255), A(110), A(0), F(7.0f), F(14.0f));
     native("SHAKE_GAMEPLAY_CAM", S("SMALL_EXPLOSION_SHAKE"), F(0.12f));
 }
 static void waktuNormal() { native("SET_TIME_SCALE", F(1.0f)); g_lambat = 0; }
@@ -400,7 +406,7 @@ static void jalanUlur(int me, int now, bool tahan) {
     if (!tahan) g_ulur = 2;
 
     arahKamera(m);
-    float jauh[3] = { cam[0] + m[0] * 35.0f, cam[1] + m[1] * 35.0f, cam[2] + m[2] * 35.0f };
+    float jauh[3] = { cam[0] + m[0] * JARAK_RANTAI, cam[1] + m[1] * JARAK_RANTAI, cam[2] + m[2] * JARAK_RANTAI };
     g_kenaEnt = 0;
     if (!kena(me, cam, jauh, t)) memcpy(t, jauh, sizeof(t));
 
@@ -412,11 +418,11 @@ static void jalanUlur(int me, int now, bool tahan) {
     float pj = sqrtf(g_arah[0] * g_arah[0] + g_arah[1] * g_arah[1] + g_arah[2] * g_arah[2]) + 0.001f;
 
     if (g_ulur == 1) {
-        g_panjang += 40.0f * dt;
+        g_panjang += 110.0f * dt;
         if (g_panjang > jarak) g_panjang = jarak;
         if (!diKendaraan) hadapBidik(me);
     } else {
-        g_panjang -= 60.0f * dt;
+        g_panjang -= 160.0f * dt;
         if (g_panjang <= 0.3f) { g_ulur = 0; lepasPose(me); return; }
     }
     float ujung[3];
@@ -457,7 +463,16 @@ static void mulaiM1(int me, int now) {
     g_m1 = (g_m1 && now - g_m1Mulai < 900) ? g_m1 % 5 + 1 : 1;  // telat = combo ngulang
     g_m1Mulai = now; g_m1Kena = false; g_rantaiSampai = 0;
     hadapBidik(me);
-    animLempar(me);
+    // tiap pukulan combo beda gerakan: tampar, hook, lurus, tendang puter, banting
+    static const char* KLIP[] = { "plyr_takedown_front_slap", "heavy_punch_b", "heavy_punch_a", "kick_close_a", "ground_attack_on_spot" };
+    const char* D = "melee@unarmed@streamed_core";
+    if (native("HAS_ANIM_DICT_LOADED", S(D)) & 0xff)
+        native("TASK_PLAY_ANIM", A(me), S(D), S(KLIP[g_m1 - 1]), F(12.0f), F(-4.0f),
+               A(g_m1 == 5 ? 700 : 450), A(g_m1 >= 4 ? 0 : 48), F(0.0f), A(0), A(0), A(0));  // 48 = badan atas doang
+    else animLempar(me);
+    float tangan[3];
+    if (tulang(me, 57005, tangan)) ptfx("exp_grd_molotov", tangan, g_m1 == 5 ? 0.6f : 0.3f);
+    native("SHAKE_GAMEPLAY_CAM", S("SMALL_EXPLOSION_SHAKE"), F(g_m1 == 5 ? 0.35f : 0.1f));
 }
 static void jalanM1(int me, int now) {
     if (!m1Jalan(now)) return;
@@ -476,13 +491,14 @@ static void jalanM1(int me, int now) {
         float a1 = 1.9f - 2.2f * k;
         jauh = cosf(a1) * 6.0f; naik = sinf(a1) * 4.0f;
     }
+    jauh *= JARAK_RANTAI / (g_m1 == 3 ? 8.0f : 6.0f);  // panjangin cambuk
     float u[3] = { p[0] + cosf(s0) * jauh, p[1] + sinf(s0) * jauh, p[2] + naik };
     rantaiHidup(h, u, now, 0.08f, g_m1 == 3 || g_m1 == 5 ? 0.0f : (g_m1 == 2 ? -2.0f : 2.0f) * (1.0f - k * 0.5f), p[2] - 0.93f);
     lilit(u, 0.18f, -0.04f, 0.08f, now * 0.02f);  // kepala cambuk
     native("DRAW_LIGHT_WITH_RANGE", F(u[0]), F(u[1]), F(u[2]), A(255), A(140), A(20), F(4.0f), F(9.0f));
     if (g_m1Kena || t < 100) return;
     g_m1Kena = true;
-    int ped[16], n = sekitar(me, 6.0f, ped);
+    int ped[16], n = sekitar(me, JARAK_RANTAI, ped);
     for (int i = 0; i < n; i++) {
         float b[3];
         if (!posisi(ped[i], b)) continue;
@@ -773,8 +789,8 @@ static bool proses(int me, int now) {
     if (g_fase >= 4) { skin(now); me = native("PLAYER_PED_ID"); kebal(me, 1); }
     float p[3];
     if (!posisi(me, p)) {
-        if (t > 6800) { g_mulai = 0; tutupKamera(0); waktuNormal(); }
-        return t <= 6800;
+        if (t > 7200) { g_mulai = 0; tutupKamera(0); waktuNormal(); }
+        return t <= 7200;
     }
     g_nApi = 0;
 
@@ -800,6 +816,18 @@ static bool proses(int me, int now) {
     } else if (g_fase == 4 && t > 4900 && !g_tuju) {  // 5. raungan di wujud baru
         g_fase = 5;
         main_anim(me, NGAMUK, "beast_transform");
+    } else if (g_fase == 5 && t > 5800) {  // 6. ancang-ancang hantam tanah
+        g_fase = 6;
+        main_anim(me, "mob100@silkteam", "shockwaves");
+    } else if (g_fase == 6 && t > 6250) {  // 7. DUAR: cincin api + slow motion
+        g_fase = 7;
+        for (int i = 0; i < 8; i++) {
+            float q[3] = { p[0] + cosf(i * 0.785f) * 3.0f, p[1] + sinf(i * 0.785f) * 3.0f, p[2] - 0.9f };
+            ptfx("exp_grd_molotov", q, 1.2f);
+        }
+        native("SHAKE_GAMEPLAY_CAM", S("LARGE_EXPLOSION_SHAKE"), F(0.35f));
+        native("SET_TIME_SCALE", F(0.35f));
+        g_lambat = now + 250;
     }
 
     // badan ketarik ke udara, dada ngebusung, kejang makin keras
@@ -838,9 +866,10 @@ static bool proses(int me, int now) {
     if (t < 1600) kamera(p, 25.0f, 2.6f - t * 0.0006f, 0.2f, 0.2f, 45.0f);               // mendekat dari depan
     else if (t < 3000) kamera(p, 75.0f, 1.6f, -0.1f, 0.0f, 35.0f);                         // close up tangan
     else if (t < 4600) kamera(p, 75.0f - (t - 3000) * 0.09f, 2.8f, 0.3f, 0.4f, 45.0f);    // muter ke depan
-    else kamera(p, -10.0f, 2.2f + (t - 4600) * 0.0012f, -0.6f, 0.5f, 55.0f);               // dari bawah, mundur
+    else if (t < 5800) kamera(p, -10.0f, 2.2f + (t - 4600) * 0.0012f, -0.6f, 0.5f, 55.0f);
+    else kamera(p, -35.0f + (t - 5800) * 0.03f, 3.6f, -0.7f, 0.1f, 60.0f);               // rendah, nyorot hantaman               // dari bawah, mundur
 
-    if (t > 6800) {
+    if (t > 7200) {
         g_mulai = 0;
         tegak(me);
         native("CLEAR_PED_TASKS", A(me));
@@ -972,6 +1001,15 @@ static void jurus(int me, int now) {
             pegang(g_kenaEnt, 2);
         break;
     case 22: g_dimensi = now; g_jeda = now + 5000; break;
+    case 23:  // meteor neraka: 7 ledakan di titik bidik
+        ledak(t, 4);
+        for (int i = 0; i < 6; i++) {
+            float q[3] = { t[0] + cosf(i * 1.047f) * 5.0f, t[1] + sinf(i * 1.047f) * 5.0f, t[2] };
+            ledak(q, 4); api(q); ptfx("exp_grd_petrol_pump", q, 0.6f);
+        }
+        camKick(0.7f, "LARGE_EXPLOSION_SHAKE");
+        g_jeda = now + 4000;
+        break;
     }
 }
 
@@ -1256,29 +1294,30 @@ struct Gerak { const char* dict; const char* siap; const char* dict2; const char
 #define MOB "mob100@silkteam"
 #define RANTAI "weapons@projectile@", "throw_m_fb_stand", nullptr, nullptr, AYUNAN, "gr_chain_large"
 static const Gerak GERAK[] = {  // urutan sama kayak JURUS
-    { MOB, "force_ball", nullptr, nullptr, 500, nullptr },             // aura: api kekumpul di badan
-    { MOB, "shockwaves", nullptr, nullptr, 900, nullptr },             // motor muncul dari api
-    { MOB, "push_forward", nullptr, nullptr, 350, nullptr },           // jejak api
-    { MOB, "push_forward", nullptr, nullptr, 350, nullptr },           // tembok
-    { MOB, "push_forward", nullptr, nullptr, 350, nullptr },           // air
+    { "amb@world_human_muscle_flex@arms_in_front@idle_a", "idle_a", nullptr, nullptr, 500, nullptr },             // aura: api kekumpul di badan
+    { "gestures@m@standing@casual", "gesture_point", nullptr, nullptr, 900, nullptr },             // motor muncul dari api
+    { "gestures@m@standing@casual", "gesture_point", nullptr, nullptr, 350, nullptr },           // jejak api
+    { "gestures@m@standing@casual", "gesture_point", nullptr, nullptr, 350, nullptr },           // tembok
+    { "gestures@m@standing@casual", "gesture_point", nullptr, nullptr, 350, nullptr },           // air
     { RANTAI },                                                        // cambuk
     { RANTAI },                                                        // tarik orang
     { RANTAI },                                                        // tarik mobil
     { MOB, "forcethrow", nullptr, nullptr, 500, "gr_chain_giant" },    // puteran rantai
     { RANTAI },                                                        // ayun
     { "weapons@projectile@", "throw_m_fb_stand", nullptr, nullptr, AYUNAN, "gr_chain_colossal" },
-    { MOB, "crush_force", nullptr, nullptr, 700, nullptr },            // tatapan
+    { "gestures@m@standing@casual", "gesture_point", nullptr, nullptr, 700, nullptr },            // tatapan
     { "ghost_s4_hold", "charge_start", "ghost_s4_release", "hellfire_release", 1200, "silk_fire_beam_fx_kiml" },
-    { MOB, "force_ball", nullptr, nullptr, 600, nullptr },             // bola api
-    { MOB, "push_forward", nullptr, nullptr, 350, nullptr },           // tinju
-    { MOB, "shockwaves", nullptr, nullptr, 600, nullptr },             // hantam tanah
+    { "rcmbarry", "bar_1_attack_idle_aln", nullptr, nullptr, 600, nullptr },             // bola api
+    { "melee@unarmed@streamed_core", "heavy_punch_a", nullptr, nullptr, 350, nullptr },   // tinju: pukulan berat
+    { "melee@unarmed@streamed_core", "ground_attack_on_spot", nullptr, nullptr, 600, nullptr },  // hantam tanah
     { "ghost_skill4", "ghost_skill4_tahan", "ghost_skill4", "ghost_skill4_lepas", 1500, nullptr },  // hujan api
-    { MOB, "push_forward2", nullptr, nullptr, 500, nullptr },          // mobil neraka
+    { "gestures@m@standing@casual", "gesture_point", nullptr, nullptr, 500, nullptr },          // mobil neraka
     { "anim@mp_fm_event@intro", "beast_transform", nullptr, nullptr, 1200, nullptr },  // amukan: meraung
     { MOB, "force_ball", nullptr, nullptr, 600, nullptr },             // mode rantai: rantai lepas dari badan
     { "ghost_skill2", "chain_throw", nullptr, nullptr, 500, nullptr },  // cekik neraka
     { "ghost_skill2", "chain_throw", nullptr, nullptr, 500, nullptr },  // kendali rantai
     { MOB, "shockwaves", nullptr, nullptr, 300, nullptr },             // dimensi rantai
+    { "melee@unarmed@streamed_core", "ground_attack_on_spot", nullptr, nullptr, 700, nullptr },  // meteor neraka
 };
 static_assert(sizeof(GERAK) / sizeof(GERAK[0]) == JUMLAH, "GERAK harus sama panjang");
 
@@ -1338,6 +1377,15 @@ static void jalanCast(int me, int now) {
     g_pilih = g_castJurus;
     jurus(me, now);
     g_pilih = dipilih;
+    float kaki[3];
+    if (posisi(me, kaki)) {
+        for (int i = 0; i < 6; i++) {
+            float q[3] = { kaki[0] + cosf(i * 1.047f) * 1.4f, kaki[1] + sinf(i * 1.047f) * 1.4f, kaki[2] - 0.9f };
+            ptfx("exp_grd_molotov", q, 0.35f);
+        }
+        native("DRAW_LIGHT_WITH_RANGE", F(kaki[0]), F(kaki[1]), F(kaki[2]), A(255), A(90), A(0), F(10.0f), F(18.0f));
+        native("SHAKE_GAMEPLAY_CAM", S("SMALL_EXPLOSION_SHAKE"), F(0.2f));
+    }
     if (now < g_rantaiSampai) hapusProp();  // biar gak dobel
     g_propHapus = now + 900;
 }
@@ -1361,6 +1409,13 @@ EXPORT void luvhub_plugin_tick() {
         else { g_mulai = now; g_fase = g_percik = 0; kebal(me, 1); bunyiHola(now); }
     }
     teksHola(now);
+    if ((g_on || g_mulai) && (native("IS_ENTITY_DEAD", A(me), A(0)) & 0xff)) {
+        if (g_mulai) { g_mulai = 0; tegak(me); tutupKamera(0); }
+        waktuNormal();
+        kebal(me, 0);
+        if (g_on) berubah(me, now);
+        return;
+    }
     if (!g_mulai && !g_tatap) tutupKamera(0);
     if (!g_camNyala && now < g_lepasSampai) native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));
     if (proses(me, now)) return;
@@ -1413,6 +1468,6 @@ EXPORT void luvhub_plugin_unload() {
     tutupSuara();
     tutupTatap();
     if (g_lambat) waktuNormal();
-    if (g_mulai) { tegak(native("PLAYER_PED_ID")); tutupKamera(0); waktuNormal(); }
+    if (g_mulai) { tegak(native("PLAYER_PED_ID")); kebal(native("PLAYER_PED_ID"), 0); tutupKamera(0); waktuNormal(); }
     if (g_on) { kebal(native("PLAYER_PED_ID"), 0); beres(native("PLAYER_PED_ID")); }
 }
