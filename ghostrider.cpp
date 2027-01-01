@@ -171,18 +171,20 @@ static int g_obj[MAKS], g_jenis[MAKS], g_pakai = 0;
 static int g_fx[MAKS_API], g_nApi = 0;
 static float g_sisaApi = 0;
 static void matiApi(int i) {
-    if (g_fx[i]) native("STOP_PARTICLE_FX_LOOPED", A(g_fx[i]), A(0));
+    if (g_fx[i]) {
+        native("STOP_PARTICLE_FX_LOOPED", A(g_fx[i]), A(0));
+        native("REMOVE_PARTICLE_FX", A(g_fx[i]), A(0));
+    }
     g_fx[i] = 0;
 }
 static void sisaApi() { for (int i = g_nApi; i < MAKS_API; i++) matiApi(i); }
 static void apiTaruh(const float* p) {
     if (g_nApi >= MAKS_API) return;
     int i = g_nApi++;
-    if (g_fx[i] && (native("DOES_PARTICLE_FX_LOOPED_EXIST", A(g_fx[i])) & 0xff)) {
+    if (g_fx[i]) {  // pake ulang, jangan bikin baru (biar gak numpuk)
         native("SET_PARTICLE_FX_LOOPED_OFFSETS", A(g_fx[i]), F(p[0]), F(p[1]), F(p[2]), F(0.0f), F(0.0f), F(0.0f));
         return;
     }
-    g_fx[i] = 0;
     if (!(native("HAS_NAMED_PTFX_ASSET_LOADED", S("core")) & 0xff)) return;
     native("USE_PARTICLE_FX_ASSET", S("core"));
     g_fx[i] = native("START_PARTICLE_FX_LOOPED_AT_COORD", S("ent_amb_torch_fire"), F(p[0]), F(p[1]), F(p[2]),
@@ -710,6 +712,8 @@ static void skin(int now);
 static int g_cam = 0;
 static float g_alas[3];
 static bool g_camNyala = false;
+static int g_lepasSampai = 0;
+#define KAMERA_SINEMATIK 1  // ganti 0 kalo kamera masih nyangkut
 static void tutupKamera(int halus) {
     (void)halus;
     if (!g_camNyala) return;
@@ -720,9 +724,11 @@ static void tutupKamera(int halus) {
     native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));
     g_cam = 0;
     g_camNyala = false;
+    g_lepasSampai = native("GET_GAME_TIMER") + 1500;
 }
 // kamera muterin badan: sudut 0 = dari depan
 static void kamera(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov) {
+    if (!KAMERA_SINEMATIK) return;
     if (!g_camNyala) {
         g_cam = native("CREATE_CAM", S("DEFAULT_SCRIPTED_CAMERA"), A(1));
         g_camNyala = true;
@@ -857,7 +863,11 @@ static void beres(int me) {  // balikin semua yang diubah
 }
 static void berubah(int me, int now) {
     g_on = !g_on;
-    if (!g_on) { beres(me); tutupTatap(); }
+    if (!g_on) {
+        beres(me); tutupTatap();
+        float q[3];
+        if (posisi(me, q)) native("REMOVE_PARTICLE_FX_IN_RANGE", F(q[0]), F(q[1]), F(q[2]), F(150.0f));
+    }
     g_susul = 0;
     buangApi();
     kebal(me, g_on);
@@ -1343,6 +1353,7 @@ EXPORT void luvhub_plugin_tick() {
     }
     teksHola(now);
     if (!g_mulai && !g_tatap) tutupKamera(0);
+    if (!g_camNyala && now < g_lepasSampai) native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));
     if (proses(me, now)) return;
     skin(now);
     if (!g_on) { if (g_lambat) waktuNormal(); g_cast = g_propHapus = 0; hapusProp(); hapusRantai(); return; }
