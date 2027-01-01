@@ -82,6 +82,17 @@ static int g_cast = 0, g_castJurus = 0, g_castLama = 1, g_prop = 0, g_propHapus 
 static void tutupTatap();
 static int g_sinemaMulai = 0, g_sinemaSampai = 0;  // kamera jurus
 static int g_susul = 0, g_susulMulai = 0;
+static int g_kiamat = 0, g_badai = 0, g_badaiJurus = 0;  // adegan kiamat & efek rantai amukan
+static float g_pusatKiamat[3], g_pusatBadai[3];
+static int g_meteor = 0;  // batu meteor raksasa buat kiamat
+static void hapusMeteor() {
+    if (!g_meteor) return;
+    native("SET_ENTITY_AS_MISSION_ENTITY", A(g_meteor), A(1), A(1));
+    native("SET_ENTITY_VISIBLE", A(g_meteor), A(0), A(0));
+    uint64_t h[1] = { A(g_meteor) };
+    native("DELETE_ENTITY", (uint64_t)(uintptr_t)h);
+    g_meteor = 0;
+}
 static float g_susulKe[3], g_susulDari[3];
 static bool g_modeRantai = false;
 static int g_korban = 0, g_pegang = 0, g_pegangMulai = 0, g_dimensi = 0;  // g_pegang: 0 kosong, 1 cekik, 2 kendali
@@ -249,7 +260,7 @@ static void garis(const float* a, const float* b) {
         apiTaruh(q);
     }
     g_sisaApi = pj - (s - sela);
-    int jenis = pj < 0.2f ? 0 : (g_dimensi && !g_rantaiKecil && pj >= 3.0f ? 2 : 1);  // julio kekecilan, cuma buat lilitan leher
+    int jenis = pj < 0.2f ? 0 : ((g_dimensi || g_kiamat) && !g_rantaiKecil && pj >= 3.0f ? 2 : 1);  // julio kekecilan, cuma buat lilitan leher
     int n = (int)ceilf(pj / MATA[jenis].panjang);
     float ry = -asinf(d[2] / pj) * 57.29578f, rz = atan2f(d[1], d[0]) * 57.29578f;
     for (int k = 0; k < n; k++) {
@@ -773,6 +784,11 @@ static void auraRantai(int me, int now) {
             apiTaruh(atas);
             garis(bawah, atas);
         }
+        lilit(pusat, lebar, tinggi - 1.9f, 2.5f, putar * 3.0f);  // mahkota rantai api di kepala jamur
+        for (int i = 0; i < 16; i++) {
+            float q[3] = { pusat[0] + cosf(i * 0.393f - putar * 3.0f) * lebar, pusat[1] + sinf(i * 0.393f - putar * 3.0f) * lebar, tanah + tinggi };
+            apiTaruh(q);
+        }
         if (now >= asap && t < 11000) {
             asap = now + 220;
             for (int i = 1; i <= 4; i++) { float q[3] = { pusat[0], pusat[1], tanah + tinggi * i / 4.0f }; ptfx("exp_grd_petrol_pump", q, 2.5f); }
@@ -822,6 +838,12 @@ static const int HOLA_N = sizeof(HOLA) / sizeof(HOLA[0]);
 static const short DIMENSI[] = { 0 };
 #endif
 static const int DIMENSI_N = sizeof(DIMENSI) / sizeof(DIMENSI[0]);
+#if __has_include("kiamat_audio.h")
+#  include "kiamat_audio.h"
+#else
+static const short KIAMAT[] = { 0 };
+#endif
+static const int KIAMAT_N = sizeof(KIAMAT) / sizeof(KIAMAT[0]);
 static const short* g_pcm = HOLA;  // suara yang lagi diputer
 static int g_pcmN = 0;
 static void* g_suara = nullptr;
@@ -1078,6 +1100,8 @@ static void berubah(int me, int now) {
     g_jejak = g_tembok = g_air = g_amuk = false;
     g_modeRantai = false;
     g_korban = g_pegang = g_dimensi = 0;
+    g_kiamat = g_badai = 0;
+    hapusMeteor();
     g_ulur = 0; g_tekan = g_ulurPegang = false;
     int sekarang = native("GET_ENTITY_MODEL", A(me));
     int gr = native("GET_HASH_KEY", S("ghostbleber"));  // skin dari dlc_ghostbleber.rpf
@@ -1105,6 +1129,10 @@ static void jurus(int me, int now) {
     bool mobil = g_kenaEnt && (native("IS_ENTITY_A_VEHICLE", A(g_kenaEnt)) & 0xff);
     int ped[16], n;
     g_jeda = now + 500;
+    if (g_pilih == 8 || (g_pilih >= 24 && g_pilih <= 32)) {  // badai rantai susulan
+        g_badai = now; g_badaiJurus = g_pilih;
+        memcpy(g_pusatBadai, (g_pilih == 28 || g_pilih == 29 || g_pilih == 32) ? t : aku, sizeof(g_pusatBadai));
+    }
     switch (g_pilih) {
     case 0: g_aura = !g_aura; if (!g_aura) buangApi(); camKick(0.15f, "SMALL_EXPLOSION_SHAKE"); break;
     case 1: g_motorSampai = now + 5000; camKick(0.2f, "SMALL_EXPLOSION_SHAKE"); break;
@@ -1208,13 +1236,13 @@ static void jurus(int me, int now) {
             ledak(q, i % 2 ? 4 : 5); ptfx("exp_grd_petrol_pump", q, 0.7f);
         }
         camKick(0.7f, "LARGE_EXPLOSION_SHAKE"); g_jeda = now + 3000; break;
-    case 33:  // kiamat: tiga cincin ledakan
-        for (int r = 1; r <= 3; r++)
-            for (int i = 0; i < 8; i++) {
-                float q[3] = { aku[0] + cosf(i * 0.785f + r) * r * 7.0f, aku[1] + sinf(i * 0.785f + r) * r * 7.0f, aku[2] - 0.8f };
-                ledak(q, 5); api(q);
-            }
-        camKick(1.0f, "LARGE_EXPLOSION_SHAKE"); g_jeda = now + 5000; break;
+    case 33: {  // AMUKAN KIAMAT: adegannya di efekAmuk
+        const uint64_t in[] = { A(me) };
+        uint64_t out[8] = {0};
+        if (g_call("GET_ENTITY_HEADING", in, 1, out)) memcpy(&g_hadap, &out[0], 4);
+        memcpy(g_pusatKiamat, aku, sizeof(g_pusatKiamat));
+        g_kiamat = now; g_jeda = now + 11000; g_holaSampai = 0; putarSuara(KIAMAT, KIAMAT_N); break;
+    }
     case 23:  // meteor neraka: 7 ledakan di titik bidik
         ledak(t, 4);
         for (int i = 0; i < 6; i++) {
@@ -1319,6 +1347,140 @@ static void jalanTatap(int me, int now) {
     }
 }
 // efek yang nyusul abis jurus dilepas
+static void efekAmuk(int me, int now) {
+    int ped[16];
+    if (g_badai) {  // puteran rantai & jurus amukan: tornado rantai api, ditutup ledakan
+        int t = now - g_badai;
+        bool puter = g_badaiJurus == 8;
+        int lama = puter ? 2200 : 1400;
+        float* c = g_pusatBadai;
+        float u = ease((float)t / lama), putar = t * 0.012f;
+        if (t < lama) {
+            for (int l = 0; l < 3; l++) {
+                float rad = 1.5f + u * (puter ? 7.0f : 4.0f) + l * 1.2f;
+                lilit(c, rad, -0.7f + l * 1.5f * u, 1.2f, l % 2 ? -putar : putar);
+                for (int i = 0; i < 4; i++) {
+                    float a = (l % 2 ? -putar : putar) + i * 1.571f;
+                    float q[3] = { c[0] + cosf(a) * rad, c[1] + sinf(a) * rad, c[2] - 0.7f + l * 1.5f * u };
+                    apiTaruh(q);
+                }
+            }
+            int n = sekitar(me, 14.0f, ped);
+            for (int i = 0; i < n && i < 4; i++) {
+                float k[3];
+                if (!posisi(ped[i], k)) continue;
+                lilit(k, 0.45f, -0.3f, 0.8f, putar);
+                native("START_ENTITY_FIRE", A(ped[i]));
+                if (puter) native("SET_ENTITY_VELOCITY", A(ped[i]), F(-(k[1] - c[1]) * 2.0f), F((k[0] - c[0]) * 2.0f), F(4.0f));
+            }
+        } else {
+            int n = sekitar(me, 16.0f, ped);
+            for (int i = 0; i < n; i++) hajar(ped[i], 200);
+            for (int i = 0; i < 8; i++) {
+                float q[3] = { c[0] + cosf(i * 0.785f) * 8.0f, c[1] + sinf(i * 0.785f) * 8.0f, c[2] - 0.8f };
+                ledak(q, puter ? 5 : 4); ptfx("exp_grd_petrol_pump", q, 1.5f);
+            }
+            camKick(0.9f, "LARGE_EXPLOSION_SHAKE");
+            g_badai = 0;
+        }
+    }
+    if (!g_kiamat) return;
+    // 0-3s rantai melilit & angkat korban, 3-4.8s meteor raksasa turun, 4.8s DUAR, jamur nuklir sampe 9.5s
+    int t = now - g_kiamat;
+    float* c = g_pusatKiamat;
+    float putar = t * 0.004f;
+    bool jalanKaki = !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff);
+    static int tahap = 0, asap = 0;
+    if (t < 100) { tahap = 0; asap = 0; }
+    if (t >= 9500) {
+        g_kiamat = 0; hapusMeteor();
+        if (jalanKaki) native("CLEAR_PED_TASKS", A(me));
+        tutupKamera(0); waktuNormal();
+        return;
+    }
+    for (int k : {21, 22, 30, 31}) native("DISABLE_CONTROL_ACTION", A(0), A(k), A(1));
+    if (t < 4800) {
+        if (jalanKaki && tahap == 0) { tahap = 1; gerak(me, "anim@mp_fm_event@intro", "beast_transform", 2); }
+        float u = ease(t / 2800.0f);
+        int batu = native("GET_HASH_KEY", S("prop_asteroid_01"));
+        native("REQUEST_MODEL", A(batu));
+        for (int l = 0; l < 4; l++) lilit(c, 12.0f - 8.0f * u + l, l * 4.0f * u - 0.8f, 4.0f * u, (l % 2 ? -putar : putar) * 2.0f);
+        int n = sekitar(me, 30.0f, ped);
+        for (int i = 0; i < n; i++) {
+            native("SET_PED_TO_RAGDOLL", A(ped[i]), A(1500), A(1500), A(0), A(0), A(0), A(0));
+            native("SET_ENTITY_VELOCITY", A(ped[i]), F(0.0f), F(0.0f), F(t < 2500 ? 4.0f : 0.0f));  // digantung di udara, nunggu meteor
+            float k[3];
+            if (i < 8 && posisi(ped[i], k)) { garis(c, k); lilit(k, 0.45f, -0.3f, 0.8f, putar * 3.0f); }
+        }
+        for (int i = 0; i < 16; i++) {
+            float q[3] = { c[0] + cosf(i * 0.393f + putar) * 6.0f, c[1] + sinf(i * 0.393f + putar) * 6.0f, c[2] - 0.9f + i * 0.5f * u };
+            apiTaruh(q);
+        }
+        native("DRAW_LIGHT_WITH_RANGE", F(c[0]), F(c[1]), F(c[2] + 3.0f), A(255), A(60), A(0), F(40.0f), F(4.0f + 25.0f * u));
+        if (t >= 3000) {  // meteor raksasa nyungsep miring ke tengah
+            float jatuh = (t - 3000) / 1800.0f, sisa = 1.0f - jatuh * jatuh;
+            float m[3] = { c[0] + 35.0f * sisa, c[1] + 20.0f * sisa, c[2] + 70.0f * sisa };
+            if (!g_meteor && (native("HAS_MODEL_LOADED", A(batu)) & 0xff)) {
+                g_meteor = native("CREATE_OBJECT", A(batu), F(m[0]), F(m[1]), F(m[2]), A(0), A(0), A(0));
+                if (g_meteor) native("SET_ENTITY_COLLISION", A(g_meteor), A(0), A(0));
+            }
+            if (g_meteor) {
+                native("SET_ENTITY_COORDS_NO_OFFSET", A(g_meteor), F(m[0]), F(m[1]), F(m[2]), A(0), A(0), A(0));
+                native("SET_ENTITY_ROTATION", A(g_meteor), F(t * 0.2f), F(t * 0.13f), F(0.0f), A(2), A(1));
+            }
+            static int ekor = 0;
+            if (now >= ekor) {  // bola api + ekor
+                ekor = now + 90;
+                for (int i = 0; i < 4; i++) { float q[3] = { m[0] + i * 2.5f, m[1] + i * 1.4f, m[2] + i * 5.0f }; ptfx("exp_grd_petrol_pump", q, 3.5f - i * 0.6f); }
+            }
+            native("DRAW_LIGHT_WITH_RANGE", F(m[0]), F(m[1]), F(m[2]), A(255), A(120), A(20), F(60.0f), F(30.0f));
+            camKick(0.2f + jatuh * 0.5f, "SMALL_EXPLOSION_SHAKE");
+        }
+    } else {
+        float u = ease((t - 4800) / 2000.0f), tinggi = 5.0f + 28.0f * u, lebar = 5.0f + 11.0f * u;
+        if (tahap < 2) {
+            tahap = 2;
+            hapusMeteor();
+            ledak(c, 5); ptfx("exp_grd_petrol_pump", c, 6.0f);
+            int n = sekitar(me, 40.0f, ped);
+            for (int i = 0; i < n; i++) { float k[3]; if (posisi(ped[i], k)) { hajar(ped[i], 500); native("START_ENTITY_FIRE", A(ped[i])); dorong(ped[i], c, k, 70.0f); } }
+            camKick(1.8f, "LARGE_EXPLOSION_SHAKE");
+            native("SET_TIME_SCALE", F(0.25f));
+            g_lambat = now + 500;
+        }
+        if (tahap >= 2 && tahap < 5 && t >= 5400 + (tahap - 2) * 600) {  // tiga gelombang susulan
+            float rad = 9.0f + (tahap - 2) * 8.0f;
+            for (int i = 0; i < 10; i++) {
+                float q[3] = { c[0] + cosf(i * 0.628f) * rad, c[1] + sinf(i * 0.628f) * rad, c[2] - 0.8f };
+                ledak(q, 5); ptfx("exp_grd_petrol_pump", q, 2.5f); api(q);
+            }
+            camKick(1.2f, "LARGE_EXPLOSION_SHAKE");
+            tahap++;
+        }
+        for (int l = 0; l < 3; l++) lilit(c, 4.0f + l * 1.5f, l * tinggi / 4.0f, tinggi / 4.0f, (l % 2 ? -putar : putar) * 2.0f);
+        lilit(c, lebar, tinggi - 1.0f, 2.0f, putar * 2.0f);  // mahkota rantai di kepala jamur
+        for (int i = 0; i < 20; i++) {
+            float q[3] = { c[0] + cosf(i * 0.314f + putar) * lebar, c[1] + sinf(i * 0.314f + putar) * lebar, c[2] + tinggi };
+            apiTaruh(q);
+        }
+        if (now >= asap && t < 9000) {
+            asap = now + 220;
+            for (int i = 1; i <= 4; i++) { float q[3] = { c[0], c[1], c[2] + tinggi * i / 4.0f }; ptfx("exp_grd_petrol_pump", q, 3.0f); }
+            for (int i = 0; i < 6; i++) {
+                float q[3] = { c[0] + cosf(i * 1.047f - putar) * lebar * 0.7f, c[1] + sinf(i * 1.047f - putar) * lebar * 0.7f, c[2] + tinggi };
+                ptfx("exp_grd_molotov", q, 4.0f);
+            }
+        }
+        native("DRAW_LIGHT_WITH_RANGE", F(c[0]), F(c[1]), F(c[2] + tinggi), A(255), A(140), A(40), F(100.0f), F(t < 5200 ? 60.0f : 18.0f));
+    }
+    if (t < 1500) kamera(c, 10.0f, 3.5f - t * 0.0008f, -0.6f, 0.5f, 45.0f);            // muka Ghost Rider dari bawah
+    else if (t < 3000) kamera(c, 40.0f + (t - 1500) * 0.08f, 17.0f, 4.0f, 4.0f, 60.0f);  // muter liat rantai
+    else if (t < 4800) kamera(c, 180.0f, 24.0f, 1.0f, 18.0f - (t - 3000) * 0.009f, 70.0f);  // dongak liat meteor turun
+    else {
+        float v = ease((t - 4800) / 1500.0f);
+        kamera(c, 160.0f + (t - 4800) * 0.01f, 20.0f + 38.0f * v, 6.0f + 32.0f * v, 4.0f + 12.0f * v, 65.0f);
+    }
+}
 static void efekSusul(int me, int now) {
     if (!g_susul) return;
     int t = now - g_susulMulai;
@@ -1499,6 +1661,8 @@ EXPORT bool luvhub_plugin_init() {
     g_modeRantai = false;
     g_sinemaMulai = g_sinemaSampai = 0;
     g_korban = g_pegang = g_pegangMulai = g_dimensi = 0;
+    g_kiamat = g_badai = 0;
+    g_meteor = 0;
     g_ulur = g_ulurMulai = g_ulurLalu = g_ulurPercik = 0;
     g_tekan = g_ulurPegang = false;
     return g_call != nullptr;
@@ -1579,7 +1743,7 @@ static void gerak(int me, const char* dict, const char* klip, int flag) {
 
 // ===== Sinematik jurus: kamera ancang-ancang -> hitstop -> kamera lepas =====
 // jurus gede doang yang pake kamera, toggle & mode rantai enggak biar tetep enak dimainin
-static bool jurusGede(int j) { return j == 18 || j == 24 || j == 28 || j == 32 || j == 33 || j == 8 || j == 10 || j == 12 || j == 13 || j == 15 || j == 16 || j == 23; }
+static bool jurusGede(int j) { return j == 18 || j == 24 || j == 28 || j == 32 || j == 8 || j == 10 || j == 12 || j == 13 || j == 15 || j == 16 || j == 23; }
 static void mulaiSinema(int me, int now, int lama) {
     const uint64_t in[] = { A(me) };
     uint64_t out[8] = {0};
@@ -1668,7 +1832,7 @@ EXPORT void luvhub_plugin_tick() {
         if (g_on) berubah(me, now);
         return;
     }
-    if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi) tutupKamera(0);
+    if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi && !g_kiamat) tutupKamera(0);
     if (g_camNyala && now - g_camWaktu > 300) tutupKamera(0);  // pengaman: kamera nyangkut
     if (!g_camNyala && now < g_lepasSampai) native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));
     if (proses(me, now)) return;
@@ -1706,6 +1870,7 @@ EXPORT void luvhub_plugin_tick() {
     gayaCast(me, now);
     jalanTatap(me, now);
     efekSusul(me, now);
+    efekAmuk(me, now);
     jalanM1(me, now);
     jalanUlur(me, now, tahan);
     jalanPegang(me, now);
@@ -1732,6 +1897,7 @@ EXPORT void luvhub_plugin_unload() {
     tutupSuara();
     tutupTatap();
     tutupKamera(0);
+    hapusMeteor();
     if (g_lambat) waktuNormal();
     if (g_mulai) { tegak(native("PLAYER_PED_ID")); kebal(native("PLAYER_PED_ID"), 0); tutupKamera(0); waktuNormal(); }
     if (g_on) { kebal(native("PLAYER_PED_ID"), 0); beres(native("PLAYER_PED_ID")); }
