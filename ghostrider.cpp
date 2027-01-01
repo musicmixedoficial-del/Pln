@@ -634,6 +634,19 @@ static void nuklirKiamat(const float* c, float tanah, int t, int now) {
         }
     }
 }
+// gumpalan api raksasa: banyak ledakan serentak, jadi bola api padat lalu asap tebal
+static void gumpalanKiamat(const float* c, float tanah, int t) {
+    static int ke = 0;
+    if (t < 100) ke = 0;
+    if (ke >= 4 || t < ke * 280) return;
+    float rad = 3.0f + ke * 4.0f, z = tanah + 2.0f + ke * 3.0f;
+    bola(c[0], c[1], z + 5.0f, 5, true);
+    for (int i = 0; i < 10; i++) {
+        float a = i * 0.628319f + ke * 0.31f;
+        bola(c[0] + cosf(a) * rad, c[1] + sinf(a) * rad, z + (i % 3) * 3.0f, i % 2 ? 5 : 4, i == 0);
+    }
+    ke++;
+}
 // ===== BOM ATOM: kilatan, bola api, gelombang kejut, batang + kepala jamur. Gak nyentuh kamera. =====
 static void bomAtom(const float* c, float tanah, int t, float H, int now) {
     static int jeda = 0, langkah = 0;
@@ -1772,6 +1785,7 @@ static void efekAmuk(int me, int now) {
             apiTaruh(q);
         }
         bomAtom(c, c[2] - 0.9f, t - 4800, 45.0f, now);  // jamur raksasa
+        gumpalanKiamat(c, c[2] - 0.9f, t - 4800);
         nuklirKiamat(c, c[2] - 0.9f, t - 4800, now);
         {  // 4 jamur kecil ngelilingin, muncul gantian
             static int mini = 0;
