@@ -774,6 +774,8 @@ static int g_cam = 0;
 static float g_alas[3];
 static bool g_camNyala = false;
 static int g_lepasSampai = 0;
+static float g_rotAwal[3];  // sudut kamera pemain sebelum sinematik
+static bool g_rotAda = false;
 #define KAMERA_SINEMATIK 1  // ganti 0 kalo kamera masih nyangkut
 static void tutupKamera(int halus) {
     (void)halus;
@@ -782,7 +784,17 @@ static void tutupKamera(int halus) {
     native("SET_CAM_ACTIVE", A(g_cam), A(0));
     native("DESTROY_CAM", A(g_cam), A(0));
     native("DESTROY_ALL_CAMS", A(0));
-    native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));
+    float hadap = 0.0f, relatif = 0.0f, dongak = 0.0f;
+    const uint64_t in[] = { A(native("PLAYER_PED_ID")) };
+    uint64_t out[8] = {0};
+    if (g_rotAda && g_call("GET_ENTITY_HEADING", in, 1, out)) {
+        memcpy(&hadap, &out[0], 4);
+        relatif = fmodf(g_rotAwal[2] - hadap + 540.0f, 360.0f) - 180.0f;
+        dongak = g_rotAwal[0];
+    }
+    native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(relatif));
+    native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(dongak), F(1.0f));
+    g_rotAda = false;
     g_cam = 0;
     g_camNyala = false;
     g_lepasSampai = native("GET_GAME_TIMER") + 1500;
@@ -791,6 +803,8 @@ static void tutupKamera(int halus) {
 static void kamera(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov) {
     if (!KAMERA_SINEMATIK) return;
     if (!g_camNyala) {
+        const uint64_t urut[] = { A(2) };
+        g_rotAda = vektor("GET_GAMEPLAY_CAM_ROT", urut, 1, g_rotAwal);
         g_cam = native("CREATE_CAM", S("DEFAULT_SCRIPTED_CAMERA"), A(1));
         g_camNyala = true;
         native("SET_CAM_ACTIVE", A(g_cam), A(1));
@@ -1367,6 +1381,7 @@ EXPORT bool luvhub_plugin_init() {
     memset(g_fx, 0, sizeof(g_fx));
     g_nApi = g_combo = g_lambat = g_efek = g_benturMulai = g_cam = g_tatap = g_tatapMulai = g_susul = g_susulMulai = 0;
     g_camNyala = false;
+    g_rotAda = false;
     g_pakai = 0;
     g_modeRantai = false;
     g_sinemaMulai = g_sinemaSampai = 0;
