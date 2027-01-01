@@ -935,18 +935,26 @@ static int g_camWaktu = 0;  // terakhir kali kamera sinematik dipake
 #define KAMERA_SINEMATIK 1  // ganti 0 kalo kamera masih nyangkut
 static bool g_camPemain = false;  // lagi muterin kamera pemain (cuma pas berubah)
 static void tutupKamera(int halus) {
-    // Paksa GTA kembali ke gameplay camera. Jangan bergantung pada flag g_camNyala,
-    // karena flag bisa tidak sinkron setelah jurus/cutscene tertentu selesai.
-    if (g_camPemain) {
-        g_camPemain = false;
-        native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));
-        native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(0.0f), F(1.0f));
+    // Hard restore: paksa GTA keluar dari SEMUA scripted camera dan kembali
+    // ke kamera gameplay/player. Fungsi ini sengaja tetap mengirim native walau
+    // flag internal g_camNyala sudah false (flag bisa tertinggal dari jurus lain).
+    int transisi = halus > 0 ? halus : 250;
+
+    if (g_cam) {
+        native("SET_CAM_ACTIVE", A(g_cam), A(0));
     }
-    int transisi = halus > 0 ? halus : 350;
+
     native("RENDER_SCRIPT_CAMS", A(0), A(1), A(transisi), A(1), A(0), A(0));
+    native("ACTIVATE_GAMEPLAY_CAM");
+    native("CLEAR_FOCUS");
+
+    int player = native("PLAYER_PED_ID");
+    if (player) native("SET_FOCUS_ENTITY", A(player));
+
+    g_camPemain = false;
     g_camNyala = false;
     g_camWaktu = 0;
-    g_lepasSampai = native("GET_GAME_TIMER") + 1700;
+    g_lepasSampai = native("GET_GAME_TIMER") + 1800;
 }
 static void nyalakanKamera() {
     g_camWaktu = native("GET_GAME_TIMER");
@@ -1991,14 +1999,10 @@ EXPORT void luvhub_plugin_tick() {
         if (g_on) berubah(me, now);
         return;
     }
-    // Watchdog berbasis aktivitas kamera, bukan flag jurus. Beberapa jurus memakai
-    // helper kamera tanpa mengaktifkan flag sinematik global yang sama.
-    // Semua helper kamera memperbarui g_camWaktu; jika sudah lama tidak dipakai,
-    // paksa balik ke kamera player.
-    if (g_camNyala && g_camWaktu > 0 && now - g_camWaktu > 1200)
-        tutupKamera(350);
-
-    if (!g_camNyala && g_cam && now >= g_lepasSampai) {
+    if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi && !g_kiamat && !g_ubah) tutupKamera(0);
+    // Jangan memotong cinematic aktif dengan timeout pendek.
+    // Saat semua cinematic selesai, blok di atas memaksa gameplay camera aktif.
+    if (!g_camNyala && g_cam && now >= g_lepasSampai) {  // baru dihancurin setelah bener-bener lepas
         native("SET_CAM_ACTIVE", A(g_cam), A(0));
         native("DESTROY_CAM", A(g_cam), A(0));
         g_cam = 0;
