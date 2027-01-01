@@ -598,54 +598,37 @@ static void taliLemes(const float* tangan, float tanah, int now) {
 }
 static void kamera(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov);
 static void tutupKamera(int halus);
-// ===== NUKLIR KIAMAT: jamur padat dari ledakan beneran, tanpa guncangan & tanpa nyentuh kamera =====
 static void bola(float x, float y, float z, int jenis, bool bunyi) {
     native("ADD_EXPLOSION", F(x), F(y), F(z), A(jenis), F(0.0f), A(bunyi), A(0), F(0.0f), A(1));
 }
-static void nuklirKiamat(const float* c, float tanah, int t, int now) {
-    static int jeda = 0, n = 0, orbit = 0;
-    if (t < 100) orbit = 0;
-    if (t < 0 || t > 4300) return;
-    native("REQUEST_NAMED_PTFX_ASSET", S("scr_xm_orbital"));  // ledakan meriam orbital, kalo ada di port ini
-    if (!orbit && (native("HAS_NAMED_PTFX_ASSET_LOADED", S("scr_xm_orbital")) & 0xff)) {
-        orbit = 1;
-        native("USE_PARTICLE_FX_ASSET", S("scr_xm_orbital"));
-        native("START_PARTICLE_FX_NON_LOOPED_AT_COORD", S("scr_xm_orbital_blast"), F(c[0]), F(c[1]), F(tanah), F(0.0f), F(0.0f), F(0.0f), F(3.0f), A(0), A(0), A(0));
+// ===== JAMUR KIAMAT: ledakan + api digedein, ditumpuk dari bawah ke atas, diulang terus biar bentuknya utuh =====
+static void jamurKiamat(const float* c, float tanah, int t, int now) {
+    static float T[31][4];  // x, y, z, besar api
+    static int urut = 0, jeda = 0;
+    if (t < 100) {
+        urut = 0; jeda = 0;
+        int n = 0;
+        auto cincin = [&](int jumlah, float rad, float z, float besar) {
+            for (int i = 0; i < jumlah; i++) {
+                float a = i * 6.28318f / jumlah + z;
+                T[n][0] = cosf(a) * rad; T[n][1] = sinf(a) * rad; T[n][2] = z; T[n][3] = besar; n++;
+            }
+        };
+        for (int i = 0; i < 8; i++) cincin(1, 2.0f, 2.0f + i * 5.5f, i == 0 ? 20.0f : 11.0f);  // batang
+        cincin(6, 13.0f, 44.0f, 13.0f);   // bawah tudung
+        cincin(10, 22.0f, 50.0f, 16.0f);  // bibir tudung
+        cincin(6, 12.0f, 59.0f, 18.0f);   // kubah
+        cincin(1, 0.0f, 65.0f, 24.0f);    // puncak
     }
-    if (now < jeda) return;
-    jeda = now + 200;
-    n++;
-    float u = ease(t / 2000.0f), tinggi = 8.0f + 42.0f * u, lebar = 6.0f + 20.0f * u;
-    for (int i = 0; i < 4; i++)  // batang: tiang api dari tanah sampe kepala
-        bola(c[0], c[1], tanah + tinggi * (i + (n % 2) * 0.5f) / 4.0f, 5, i == 0 && n % 3 == 1);
-    for (int i = 0; i < 6; i++) {  // tudung jamur
-        float a = i * 1.0472f + n * 0.5f;
-        bola(c[0] + cosf(a) * lebar, c[1] + sinf(a) * lebar, tanah + tinggi, 5, false);
+    if (t < 0 || t > 4400 || now < jeda) return;
+    jeda = now + 50;
+    for (int k = 0; k < 2; k++, urut++) {
+        const float* q = T[urut % 31];
+        float x = c[0] + q[0], y = c[1] + q[1], z = tanah + q[2];
+        bola(x, y, z, 5, urut % 12 == 0);
+        float pos[3] = { x, y, z };
+        ptfx("exp_grd_petrol_pump", pos, q[3]);
     }
-    for (int i = 0; i < 3; i++) {  // kubah atas
-        float a = i * 2.0944f - n * 0.4f;
-        bola(c[0] + cosf(a) * lebar * 0.45f, c[1] + sinf(a) * lebar * 0.45f, tanah + tinggi + 8.0f, 5, false);
-    }
-    if (t < 2000) {  // dinding api nyapu keluar
-        float rad = 6.0f + t * 0.025f;
-        for (int i = 0; i < 6; i++) {
-            float a = i * 1.0472f + n * 0.3f;
-            bola(c[0] + cosf(a) * rad, c[1] + sinf(a) * rad, tanah + 0.5f, 4, false);
-        }
-    }
-}
-// gumpalan api raksasa: banyak ledakan serentak, jadi bola api padat lalu asap tebal
-static void gumpalanKiamat(const float* c, float tanah, int t) {
-    static int ke = 0;
-    if (t < 100) ke = 0;
-    if (ke >= 4 || t < ke * 280) return;
-    float rad = 3.0f + ke * 4.0f, z = tanah + 2.0f + ke * 3.0f;
-    bola(c[0], c[1], z + 5.0f, 5, true);
-    for (int i = 0; i < 10; i++) {
-        float a = i * 0.628319f + ke * 0.31f;
-        bola(c[0] + cosf(a) * rad, c[1] + sinf(a) * rad, z + (i % 3) * 3.0f, i % 2 ? 5 : 4, i == 0);
-    }
-    ke++;
 }
 // ===== BOM ATOM: kilatan, bola api, gelombang kejut, batang + kepala jamur. Gak nyentuh kamera. =====
 static void bomAtom(const float* c, float tanah, int t, float H, int now) {
@@ -1784,21 +1767,7 @@ static void efekAmuk(int me, int now) {
             float q[3] = { c[0] + cosf(i * 0.314f + putar) * lebar, c[1] + sinf(i * 0.314f + putar) * lebar, c[2] + tinggi };
             apiTaruh(q);
         }
-        bomAtom(c, c[2] - 0.9f, t - 4800, 45.0f, now);  // jamur raksasa
-        gumpalanKiamat(c, c[2] - 0.9f, t - 4800);
-        nuklirKiamat(c, c[2] - 0.9f, t - 4800, now);
-        {  // 4 jamur kecil ngelilingin, muncul gantian
-            static int mini = 0;
-            if (t < 5300) mini = 0;
-            if (mini < 4 && t >= 5300 + mini * 350) {
-                float a = mini * 1.5708f + 0.7854f;
-                float q[3] = { c[0] + cosf(a) * 28.0f, c[1] + sinf(a) * 28.0f, c[2] - 0.8f };
-                native("ADD_EXPLOSION", F(q[0]), F(q[1]), F(q[2]), A(5), F(g_amuk ? 3.0f : 1.0f), A(1), A(0), F(0.0f), A(0)); ptfx("exp_grd_petrol_pump", q, 7.0f); api(q);
-                for (int j = 1; j <= 3; j++) { float z[3] = { q[0], q[1], q[2] + j * 4.0f }; ptfx("exp_grd_petrol_pump", z, 2.5f); }
-                float atas[3] = { q[0], q[1], q[2] + 15.0f }; ptfx("exp_grd_petrol_pump", atas, 7.0f);
-                mini++;
-            }
-        }
+        jamurKiamat(c, c[2] - 0.9f, t - 4800, now);
         // Tiga cincin shockwave raksasa yang merambat keluar dari pusat kiamat.
         if (t >= 5000 && t < 9500) {
             float umur = (t - 5000) / 4500.0f;
