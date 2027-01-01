@@ -75,6 +75,7 @@ static int g_pilih = 0, g_asli = 0, g_gantiSampai = 0, g_tuju = 0, g_apiKepala =
 
 static int g_cast = 0, g_castJurus = 0, g_castLama = 1, g_prop = 0, g_propHapus = 0;
 static void tutupTatap();
+static int g_sinemaMulai = 0, g_sinemaSampai = 0;  // kamera jurus
 static int g_susul = 0, g_susulMulai = 0;
 static float g_susulKe[3], g_susulDari[3];
 static bool g_modeRantai = false;
@@ -907,6 +908,7 @@ static void berubah(int me, int now) {
         if (posisi(me, q)) native("REMOVE_PARTICLE_FX_IN_RANGE", F(q[0]), F(q[1]), F(q[2]), F(150.0f));
     }
     g_susul = 0;
+    if (g_sinemaSampai) { g_sinemaSampai = 0; tutupKamera(0); }
     buangApi();
     kebal(me, g_on);
     g_aura = g_on;
@@ -1283,6 +1285,7 @@ EXPORT bool luvhub_plugin_init() {
     g_camNyala = false;
     g_pakai = 0;
     g_modeRantai = false;
+    g_sinemaMulai = g_sinemaSampai = 0;
     g_korban = g_pegang = g_pegangMulai = g_dimensi = 0;
     g_ulur = g_ulurMulai = g_ulurLalu = g_ulurPercik = 0;
     g_tekan = g_ulurPegang = false;
@@ -1351,6 +1354,27 @@ static void gerak(int me, const char* dict, const char* klip, int flag) {
         native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(8.0f), F(-4.0f), A(-1), A(flag), F(0.0f), A(0), A(0), A(0));
 }
 
+// ===== Sinematik jurus: kamera ancang-ancang -> hitstop -> kamera lepas =====
+// jurus gede doang yang pake kamera, toggle & mode rantai enggak biar tetep enak dimainin
+static bool jurusGede(int j) { return j == 8 || j == 10 || j == 12 || j == 13 || j == 15 || j == 16 || j == 22 || j == 23; }
+static void mulaiSinema(int me, int now, int lama) {
+    const uint64_t in[] = { A(me) };
+    uint64_t out[8] = {0};
+    if (g_call("GET_ENTITY_HEADING", in, 1, out)) memcpy(&g_hadap, &out[0], 4);
+    g_sinemaMulai = now;
+    g_sinemaSampai = now + lama + 700;
+    native("SET_TIME_SCALE", F(0.5f));
+    g_lambat = now + 200;
+}
+static void sinema(int me, int now) {
+    if (!g_sinemaSampai) return;
+    float p[3];
+    if (now >= g_sinemaSampai || !posisi(me, p)) { g_sinemaSampai = 0; tutupKamera(0); return; }
+    int t = now - g_sinemaMulai;
+    if (g_cast) kamera(p, 35.0f + t * 0.06f, 3.0f - t * 0.001f, 0.3f, 0.3f, 45.0f);  // ancang-ancang: muter mendekat
+    else kamera(p, -30.0f, 4.5f, 0.9f, 0.2f, 60.0f);                                  // lepas: mundur, liat dampaknya
+}
+
 // serang -> animasi siap -> (jeda) -> efek jurus keluar
 static void pakai(int me, int now) {
     const Gerak& g = GERAK[g_pilih];
@@ -1364,6 +1388,7 @@ static void pakai(int me, int now) {
     g_cast = now + lama;
     g_castLama = lama;
     g_jeda = now + lama + 600;
+    if (jurusGede(g_pilih)) mulaiSinema(me, now, lama);
 }
 static void jalanCast(int me, int now) {
     if (g_propHapus && now >= g_propHapus) { g_propHapus = 0; hapusProp();
@@ -1377,6 +1402,10 @@ static void jalanCast(int me, int now) {
     g_pilih = g_castJurus;
     jurus(me, now);
     g_pilih = dipilih;
+    if (jurusGede(g_castJurus)) {  // hitstop pas jurus keluar
+        native("SET_TIME_SCALE", F(0.1f));
+        g_lambat = now + 60;
+    }
     float kaki[3];
     if (posisi(me, kaki)) {
         for (int i = 0; i < 6; i++) {
@@ -1416,7 +1445,7 @@ EXPORT void luvhub_plugin_tick() {
         if (g_on) berubah(me, now);
         return;
     }
-    if (!g_mulai && !g_tatap) tutupKamera(0);
+    if (!g_mulai && !g_tatap && !g_sinemaSampai) tutupKamera(0);
     if (!g_camNyala && now < g_lepasSampai) native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));
     if (proses(me, now)) return;
     skin(now);
@@ -1433,6 +1462,7 @@ EXPORT void luvhub_plugin_tick() {
     else if (serang && g_pegang == 2) { lempar(); g_jeda = now + 500; }  // serang lagi = lepas, korban terbang
     else if (serang && now >= g_jeda && !g_cast && !g_tatap) pakai(me, now);
     jalanCast(me, now);
+    sinema(me, now);
     if (g_lambat && now >= g_lambat) waktuNormal();
     g_pakai = g_nApi = 0;
     g_sisaApi = 0;
