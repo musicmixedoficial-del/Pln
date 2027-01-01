@@ -602,8 +602,12 @@ static void auraRantai(int me, int now) {
         pusat[0] = p[0] - sinf(h) * 14.0f; pusat[1] = p[1] + cosf(h) * 14.0f; pusat[2] = p[2];
     }
     if (t >= 12000) {
-        g_dimensi = 0; tutupKamera(0);
-        if (!(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) native("CLEAR_PED_TASKS", A(me));
+        g_dimensi = 0;
+        if (!(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) {
+            native("CLEAR_PED_TASKS", A(me));
+            native("SET_ENTITY_HEADING", A(me), F(g_hadap));  // balikin arah badan dulu, baru kameranya
+        }
+        tutupKamera(0);
         return;
     }
     bool jalanKaki = !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff);
@@ -895,8 +899,7 @@ static int g_cam = 0;
 static float g_alas[3];
 static bool g_camNyala = false;
 static int g_lepasSampai = 0;
-static float g_rotAwal[3];  // sudut kamera pemain sebelum sinematik
-static bool g_rotAda = false;
+static int g_camWaktu = 0;  // terakhir kali kamera sinematik dipake
 #define KAMERA_SINEMATIK 1  // ganti 0 kalo kamera masih nyangkut
 static void tutupKamera(int halus) {
     (void)halus;
@@ -905,17 +908,8 @@ static void tutupKamera(int halus) {
     native("SET_CAM_ACTIVE", A(g_cam), A(0));
     native("DESTROY_CAM", A(g_cam), A(0));
     native("DESTROY_ALL_CAMS", A(0));
-    float hadap = 0.0f, relatif = 0.0f, dongak = 0.0f;
-    const uint64_t in[] = { A(native("PLAYER_PED_ID")) };
-    uint64_t out[8] = {0};
-    if (g_rotAda && g_call("GET_ENTITY_HEADING", in, 1, out)) {
-        memcpy(&hadap, &out[0], 4);
-        relatif = fmodf(g_rotAwal[2] - hadap + 540.0f, 360.0f) - 180.0f;
-        dongak = g_rotAwal[0];
-    }
-    native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(relatif));
-    native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(dongak), F(1.0f));
-    g_rotAda = false;
+    native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));  // selalu balik ke belakang karakter
+    native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(0.0f), F(1.0f));
     g_cam = 0;
     g_camNyala = false;
     g_lepasSampai = native("GET_GAME_TIMER") + 1500;
@@ -924,13 +918,12 @@ static void tutupKamera(int halus) {
 static void kamera(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov) {
     if (!KAMERA_SINEMATIK) return;
     if (!g_camNyala) {
-        const uint64_t urut[] = { A(2) };
-        g_rotAda = vektor("GET_GAMEPLAY_CAM_ROT", urut, 1, g_rotAwal);
         g_cam = native("CREATE_CAM", S("DEFAULT_SCRIPTED_CAMERA"), A(1));
         g_camNyala = true;
         native("SET_CAM_ACTIVE", A(g_cam), A(1));
         native("RENDER_SCRIPT_CAMS", A(1), A(1), A(500), A(1), A(0), A(0));
     }
+    g_camWaktu = native("GET_GAME_TIMER");
     float r = (g_hadap + sudut) * 0.0174533f;
     native("SET_CAM_COORD", A(g_cam), F(p[0] - sinf(r) * jarak), F(p[1] + cosf(r) * jarak), F(p[2] + tinggi));
     native("POINT_CAM_AT_COORD", A(g_cam), F(p[0]), F(p[1]), F(p[2] + lihat));
@@ -1502,7 +1495,6 @@ EXPORT bool luvhub_plugin_init() {
     memset(g_fx, 0, sizeof(g_fx));
     g_nApi = g_combo = g_lambat = g_efek = g_benturMulai = g_cam = g_tatap = g_tatapMulai = g_susul = g_susulMulai = 0;
     g_camNyala = false;
-    g_rotAda = false;
     g_pakai = 0;
     g_modeRantai = false;
     g_sinemaMulai = g_sinemaSampai = 0;
@@ -1677,6 +1669,7 @@ EXPORT void luvhub_plugin_tick() {
         return;
     }
     if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi) tutupKamera(0);
+    if (g_camNyala && now - g_camWaktu > 300) tutupKamera(0);  // pengaman: kamera nyangkut
     if (!g_camNyala && now < g_lepasSampai) native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));
     if (proses(me, now)) return;
     skin(now);
@@ -1738,6 +1731,7 @@ EXPORT void luvhub_plugin_unload() {
     hapusRantai();
     tutupSuara();
     tutupTatap();
+    tutupKamera(0);
     if (g_lambat) waktuNormal();
     if (g_mulai) { tegak(native("PLAYER_PED_ID")); kebal(native("PLAYER_PED_ID"), 0); tutupKamera(0); waktuNormal(); }
     if (g_on) { kebal(native("PLAYER_PED_ID"), 0); beres(native("PLAYER_PED_ID")); }
