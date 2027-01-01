@@ -118,7 +118,7 @@ static int sekitar(int me, float radius, int* hasil) {
     }
     return k;
 }
-static void garis(const float* a, const float* b) {
+static void garisTitik(const float* a, const float* b) {
     float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
     float pj = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (pj < 0.01f) return;
@@ -143,14 +143,67 @@ static void garis(const float* a, const float* b) {
         }
     }
 }
+// ===== Rantai pake model 3D asli (gr_chain_*.ydr), panjangnya ke arah sumbu X =====
+struct Model { const char* nama; float panjang; };
+static const Model MATA[] = { {"gr_chain_julio", 0.18f}, {"gr_chain_large", 0.55f}, {"gr_chain_giant", 1.65f} };
+#define MAKS 120
+static int g_obj[MAKS], g_jenis[MAKS], g_pakai = 0;
+
+static void buang(int i) {
+    if (!g_obj[i]) return;
+    uint64_t h[1] = { A(g_obj[i]) };
+    native("DELETE_ENTITY", (uint64_t)(uintptr_t)h);
+    g_obj[i] = 0;
+}
+static void hapusRantai() { for (int i = 0; i < MAKS; i++) buang(i); g_pakai = 0; }
+static void sisaRantai() { for (int i = g_pakai; i < MAKS; i++) buang(i); }  // buang yang gak kepake frame ini
+
+static bool taruh(int jenis, const float* p, float ry, float rz) {
+    if (g_pakai >= MAKS) return true;
+    int h = native("GET_HASH_KEY", S(MATA[jenis].nama));
+    native("REQUEST_MODEL", A(h));
+    if (!(native("HAS_MODEL_LOADED", A(h)) & 0xff)) return false;
+    int i = g_pakai;
+    if (g_obj[i] && (g_jenis[i] != jenis || !(native("DOES_ENTITY_EXIST", A(g_obj[i])) & 0xff))) buang(i);
+    if (!g_obj[i]) {
+        g_obj[i] = native("CREATE_OBJECT", A(h), F(p[0]), F(p[1]), F(p[2]), A(0), A(0), A(0));
+        if (!g_obj[i]) return false;
+        g_jenis[i] = jenis;
+        native("SET_ENTITY_COLLISION", A(g_obj[i]), A(0), A(0));
+        native("FREEZE_ENTITY_POSITION", A(g_obj[i]), A(1));
+    }
+    native("SET_ENTITY_COORDS_NO_OFFSET", A(g_obj[i]), F(p[0]), F(p[1]), F(p[2]), A(0), A(0), A(0));
+    native("SET_ENTITY_ROTATION", A(g_obj[i]), F(0.0f), F(ry), F(rz), A(2), A(1));
+    g_pakai++;
+    return true;
+}
+// sambung potongan rantai dari a ke b. Kalo modelnya gak ada, balik ke garis
+static void garis(const float* a, const float* b) {
+    float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+    float pj = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (pj < 0.01f) return;
+    int jenis = pj < 0.45f ? 0 : (pj < 3.0f ? 1 : 2);
+    int n = (int)ceilf(pj / MATA[jenis].panjang);
+    float ry = -asinf(d[2] / pj) * 57.29578f, rz = atan2f(d[1], d[0]) * 57.29578f;
+    for (int k = 0; k < n; k++) {
+        float geser = k * MATA[jenis].panjang;
+        if (geser > pj - MATA[jenis].panjang) geser = pj - MATA[jenis].panjang;  // potongan terakhir pas di ujung
+        if (geser < 0.0f) geser = 0.0f;
+        float p[3] = { a[0] + d[0] / pj * geser, a[1] + d[1] / pj * geser, a[2] + d[2] / pj * geser };
+        if (!taruh(jenis, p, ry, rz)) { garisTitik(a, b); return; }
+    }
+}
 // lingkaran rantai, naik = beda tinggi awal ke akhir (jadi spiral)
 static void lilit(const float* pusat, float radius, float z, float naik, float putar) {
     float a[3], b[3];
-    for (int i = 0; i <= 20; i++) {
-        float s = putar + i * 0.314159f;
+    int n = (int)(radius * 6.2832f / 0.16f);
+    if (n < 7) n = 7;
+    if (n > 14) n = 14;
+    for (int i = 0; i <= n; i++) {
+        float s = putar + i * 6.28318f / n;
         b[0] = pusat[0] + cosf(s) * radius;
         b[1] = pusat[1] + sinf(s) * radius;
-        b[2] = pusat[2] + z + naik * i / 20.0f + (i % 2 ? 0.04f : -0.04f);  // zigzag biar kayak mata rantai
+        b[2] = pusat[2] + z + naik * i / n;
         if (i) garis(a, b);
         memcpy(a, b, sizeof(a));
     }
@@ -170,7 +223,7 @@ static void pegang(int ped, int mode) {
     if (!ped || g_pegang) return;
     g_korban = ped; g_pegang = mode;
     g_pegangMulai = native("GET_GAME_TIMER");
-    if (mode == 1) native("START_ENTITY_FIRE", A(ped));
+    if (native("IS_ENTITY_A_PED", A(ped)) & 0xff) native("START_ENTITY_FIRE", A(ped));  // orang yang dicekek kebakar
 }
 static void lempar() {
     float m[3];
@@ -183,12 +236,15 @@ static void jalanPegang(int me, int now) {
     float aku[3], k[3], tuju[3], m[3], tangan[3], leher[3];
     if (!(native("DOES_ENTITY_EXIST", A(g_korban)) & 0xff) || !posisi(me, aku) || !posisi(g_korban, k)) { g_korban = g_pegang = 0; return; }
     arahKamera(m);
-    float jarak = g_pegang == 1 ? 3.0f : 8.0f;
+    bool kendaraan = native("IS_ENTITY_A_VEHICLE", A(g_korban)) & 0xff;
+    float jarak = g_pegang == 1 ? 3.0f : (kendaraan ? 12.0f : 8.0f);
     tuju[0] = aku[0] + m[0] * jarak; tuju[1] = aku[1] + m[1] * jarak;
     tuju[2] = aku[2] + (g_pegang == 1 ? 1.5f : 1.0f + m[2] * jarak);
-    native("SET_PED_TO_RAGDOLL", A(g_korban), A(1000), A(1000), A(0), A(0), A(0), A(0));
+    if (!kendaraan) native("SET_PED_TO_RAGDOLL", A(g_korban), A(1000), A(1000), A(0), A(0), A(0), A(0));
     native("SET_ENTITY_VELOCITY", A(g_korban), F((tuju[0] - k[0]) * 6.0f), F((tuju[1] - k[1]) * 6.0f), F((tuju[2] - k[2]) * 6.0f));
-    if (tulang(me, 57005, tangan) && tulang(g_korban, 39317, leher)) {
+    if (kendaraan) {  // mobil: rantai nyambung ke badan mobil
+        if (tulang(me, 57005, tangan)) garis(tangan, k);
+    } else if (tulang(me, 57005, tangan) && tulang(g_korban, 39317, leher)) {
         garis(tangan, leher);
         lilit(leher, 0.18f, -0.08f, 0.16f, now * 0.006f);
     }
@@ -201,8 +257,6 @@ static void auraRantai(int me, int now) {
     float p[3], tangan[3];
     if (!posisi(me, p)) return;
     if (g_modeRantai) {
-        lilit(p, 0.55f, -0.7f, 0.6f, now * 0.004f);
-        lilit(p, 0.60f, -0.1f, 0.6f, -now * 0.005f);
         float depan[3];
         const uint64_t in[] = { A(me) };
         if (tulang(me, 57005, tangan) && vektor("GET_ENTITY_FORWARD_VECTOR", in, 1, depan)) {
@@ -260,6 +314,54 @@ static void kebal(int me, int v) {
 }
 
 static void berubah(int me, int now);
+
+// ===== Suara "hola bitches" (AAudio, Android 8+) + teks terjemahan =====
+#include "hola_audio.h"
+static const int HOLA_N = sizeof(HOLA) / sizeof(HOLA[0]);
+static void* g_suara = nullptr;
+static int g_suaraPos = 0, g_holaSampai = 0;
+
+static void* aa(const char* nama) {
+    static void* lib = dlopen("libaaudio.so", RTLD_NOW);
+    return lib ? dlsym(lib, nama) : nullptr;
+}
+static int isiSuara(void*, void*, void* keluar, int32_t n) {
+    short* o = (short*)keluar;
+    for (int i = 0; i < n; i++) o[i] = g_suaraPos < HOLA_N ? HOLA[g_suaraPos++] : 0;
+    return g_suaraPos < HOLA_N ? 0 : 1;  // 0 = lanjut, 1 = stop
+}
+static void tutupSuara() {
+    auto tutup = (int (*)(void*))aa("AAudioStream_close");
+    if (g_suara && tutup) tutup(g_suara);
+    g_suara = nullptr;
+}
+static void bunyiHola(int now) {
+    g_holaSampai = now + HOLA_N * 1000 / 22050;
+    tutupSuara();
+    g_suaraPos = 0;
+    auto buat = (int (*)(void**))aa("AAudio_createStreamBuilder");
+    auto format = (void (*)(void*, int32_t))aa("AAudioStreamBuilder_setFormat");
+    auto rate = (void (*)(void*, int32_t))aa("AAudioStreamBuilder_setSampleRate");
+    auto kanal = (void (*)(void*, int32_t))aa("AAudioStreamBuilder_setChannelCount");
+    auto panggil = (void (*)(void*, int (*)(void*, void*, void*, int32_t), void*))aa("AAudioStreamBuilder_setDataCallback");
+    auto buka = (int (*)(void*, void**))aa("AAudioStreamBuilder_openStream");
+    auto hapus = (int (*)(void*))aa("AAudioStreamBuilder_delete");
+    auto mulai = (int (*)(void*))aa("AAudioStream_requestStart");
+    void* b = nullptr;
+    if (!buat || !format || !rate || !kanal || !panggil || !buka || !hapus || !mulai || buat(&b) != 0) return;
+    format(b, 1);  // PCM 16-bit
+    rate(b, 22050);
+    kanal(b, 1);
+    panggil(b, isiSuara, nullptr);
+    if (buka(b, &g_suara) == 0) mulai(g_suara); else g_suara = nullptr;
+    hapus(b);
+}
+static void teksHola(int now) {
+    if (now >= g_holaSampai) return;
+    native("SET_TEXT_CENTRE", A(1));
+    native("SET_TEXT_OUTLINE");
+    tulis("halo bangsat", 0.5f, 0.8f, 0.6f);
+}
 
 // ===== Urutan berubah: jongkok pegang kepala -> badan ke belakang + darah -> api =====
 static const char* SAKIT = "amb@code_human_cower@male@base";
@@ -409,9 +511,17 @@ static void jurus(int me, int now) {
         break;
     case 18: g_amuk = !g_amuk; break;
     case 19: g_modeRantai = !g_modeRantai; break;
-    case 20: case 21:
+    case 20:  // cekik: orang doang
         if (!orang) { n = sekitar(me, 10.0f, ped); g_kenaEnt = n ? ped[0] : 0; }
-        pegang(g_kenaEnt, g_pilih == 20 ? 1 : 2);
+        pegang(g_kenaEnt, 1);
+        break;
+    case 21:  // kendali: orang atau mobil
+        if (!orang && !mobil) {
+            n = sekitar(me, 10.0f, ped);
+            g_kenaEnt = n ? ped[0] : native("GET_CLOSEST_VEHICLE", F(aku[0]), F(aku[1]), F(aku[2]), F(12.0f), A(0), A(70));
+        }
+        if (!(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) || g_kenaEnt != native("GET_VEHICLE_PED_IS_IN", A(me), A(0)))
+            pegang(g_kenaEnt, 2);
         break;
     case 22: g_dimensi = now; g_jeda = now + 4500; break;
     }
@@ -475,8 +585,11 @@ EXPORT bool luvhub_plugin_init() {
     g_on = g_aura = g_jejak = g_tembok = g_air = g_amuk = false;
     g_pilih = g_asli = g_tuju = g_apiKepala = g_motorSampai = g_jeda = g_jedaApi = 0;
     g_mulai = g_fase = g_bara = g_percik = 0;
+    g_holaSampai = g_suaraPos = 0;
     g_cast = g_prop = g_propHapus = 0;
     g_nRantai = g_rantaiSampai = 0;
+    memset(g_obj, 0, sizeof(g_obj));
+    g_pakai = 0;
     g_modeRantai = false;
     g_korban = g_pegang = g_pegangMulai = g_dimensi = 0;
     return g_call != nullptr;
@@ -576,11 +689,12 @@ EXPORT void luvhub_plugin_tick() {
     }
     if (dobel) {
         if (g_on) berubah(me, now);  // balik normal: langsung
-        else { g_mulai = now; g_fase = g_percik = 0; kebal(me, 1); }
+        else { g_mulai = now; g_fase = g_percik = 0; kebal(me, 1); bunyiHola(now); }
     }
+    teksHola(now);
     if (proses(me, now)) return;
     skin(now);
-    if (!g_on) { g_cast = g_propHapus = 0; hapusProp(); return; }
+    if (!g_on) { g_cast = g_propHapus = 0; hapusProp(); hapusRantai(); return; }
     muat();
     me = native("PLAYER_PED_ID");
     kebal(me, 1);
@@ -590,9 +704,11 @@ EXPORT void luvhub_plugin_tick() {
     if (serang && g_pegang == 2) { lempar(); g_jeda = now + 500; }  // serang lagi = lepas, korban terbang
     else if (serang && now >= g_jeda && !g_cast) pakai(me, now);
     jalanCast(me, now);
+    g_pakai = 0;
     gambarRantai(me, now);
     jalanPegang(me, now);
     auraRantai(me, now);
+    sisaRantai();
     pasif(me, now);
     if (now < g_bara && now >= g_percik) {
         g_percik = now + 250;
@@ -613,6 +729,8 @@ EXPORT void luvhub_plugin_unload() {
     if (!g_call) return;
     buangApi();
     hapusProp();
+    hapusRantai();
+    tutupSuara();
     if (g_mulai) tegak(native("PLAYER_PED_ID"));
     if (g_on) kebal(native("PLAYER_PED_ID"), 0);
 }
