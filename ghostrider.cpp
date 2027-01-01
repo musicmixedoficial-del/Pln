@@ -935,20 +935,18 @@ static int g_camWaktu = 0;  // terakhir kali kamera sinematik dipake
 #define KAMERA_SINEMATIK 1  // ganti 0 kalo kamera masih nyangkut
 static bool g_camPemain = false;  // lagi muterin kamera pemain (cuma pas berubah)
 static void tutupKamera(int halus) {
-    // Selalu kirim perintah lepas, walaupun flag internal sudah false.
-    // Ini memulihkan gameplay camera kalau state native dan state plugin sempat tidak sinkron.
-    bool perluJadwalLepas = g_camNyala || g_camPemain;
+    // Paksa GTA kembali ke gameplay camera. Jangan bergantung pada flag g_camNyala,
+    // karena flag bisa tidak sinkron setelah jurus/cutscene tertentu selesai.
     if (g_camPemain) {
         g_camPemain = false;
         native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));
         native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(0.0f), F(1.0f));
     }
-
-    int transisi = halus > 0 ? halus : 300;
+    int transisi = halus > 0 ? halus : 350;
     native("RENDER_SCRIPT_CAMS", A(0), A(1), A(transisi), A(1), A(0), A(0));
     g_camNyala = false;
     g_camWaktu = 0;
-    if (perluJadwalLepas) g_lepasSampai = native("GET_GAME_TIMER") + 1600;
+    g_lepasSampai = native("GET_GAME_TIMER") + 1700;
 }
 static void nyalakanKamera() {
     g_camWaktu = native("GET_GAME_TIMER");
@@ -1917,11 +1915,7 @@ static void mulaiSinema(int me, int now, int lama) {
 static void sinema(int me, int now) {
     if (!g_sinemaSampai) return;
     float p[3];
-    if (now >= g_sinemaSampai || !posisi(me, p)) {
-        g_sinemaSampai = 0;
-        tutupKamera(0);
-        return;
-    }
+    if (now >= g_sinemaSampai || !posisi(me, p)) { g_sinemaSampai = 0; tutupKamera(0); return; }
     int t = now - g_sinemaMulai;
     if (g_cast) kamera(p, 35.0f + t * 0.06f, 3.0f - t * 0.001f, 0.3f, 0.3f, 45.0f);  // ancang-ancang: muter mendekat
     else kamera(p, -30.0f, 4.5f, 0.9f, 0.2f, 60.0f);                                  // lepas: mundur, liat dampaknya
@@ -1997,13 +1991,12 @@ EXPORT void luvhub_plugin_tick() {
         if (g_on) berubah(me, now);
         return;
     }
-    if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi && !g_kiamat && !g_ubah) tutupKamera(0);
-    // Pengaman hanya menutup kamera bila tidak ada adegan aktif.
-    // Jangan memakai timeout 300 ms saat adegan berjalan: pada time-scale rendah
-    // beberapa jurus bisa membuat timer/gameplay tick tidak seirama.
-    bool adeganKameraAktif = g_mulai || g_tatap || g_sinemaSampai || g_dimensi || g_kiamat || g_ubah;
-    if (g_camNyala && !adeganKameraAktif && g_camWaktu && now - g_camWaktu > 900)
-        tutupKamera(0);
+    // Watchdog berbasis aktivitas kamera, bukan flag jurus. Beberapa jurus memakai
+    // helper kamera tanpa mengaktifkan flag sinematik global yang sama.
+    // Semua helper kamera memperbarui g_camWaktu; jika sudah lama tidak dipakai,
+    // paksa balik ke kamera player.
+    if (g_camNyala && g_camWaktu > 0 && now - g_camWaktu > 1200)
+        tutupKamera(350);
 
     if (!g_camNyala && g_cam && now >= g_lepasSampai) {
         native("SET_CAM_ACTIVE", A(g_cam), A(0));
