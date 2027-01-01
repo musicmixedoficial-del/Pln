@@ -63,6 +63,7 @@ static void tulis(const char* t, float x, float y, float skala) {
 }
 
 static float ease(float t) { if (t < 0) t = 0; if (t > 1) t = 1; return t * t * (3.0f - 2.0f * t); }
+static float g_hadap = 0;
 static void camKick(float kuat, const char* jenis) { native("SHAKE_GAMEPLAY_CAM", S(jenis), F(kuat)); }
 
 static const char* JURUS[] = {"Aura Api", "Motor Neraka", "Jejak Api", "Naik Tembok", "Jalan di Air", "Cambuk Api",
@@ -235,6 +236,7 @@ static bool taruh(int jenis, const float* p, float ry, float rz) {
     g_pakai++;
     return true;
 }
+static bool g_rantaiKecil = false;  // rantai di tangan jangan pake yang raksasa
 // sambung potongan rantai dari a ke b
 static void garis(const float* a, const float* b) {
     float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
@@ -247,7 +249,7 @@ static void garis(const float* a, const float* b) {
         apiTaruh(q);
     }
     g_sisaApi = pj - (s - sela);
-    int jenis = pj < 0.2f ? 0 : (g_dimensi && pj >= 3.0f ? 2 : 1);  // julio kekecilan, cuma buat lilitan leher
+    int jenis = pj < 0.2f ? 0 : (g_dimensi && !g_rantaiKecil && pj >= 3.0f ? 2 : 1);  // julio kekecilan, cuma buat lilitan leher
     int n = (int)ceilf(pj / MATA[jenis].panjang);
     float ry = -asinf(d[2] / pj) * 57.29578f, rz = atan2f(d[1], d[0]) * 57.29578f;
     for (int k = 0; k < n; k++) {
@@ -586,15 +588,36 @@ static void auraRantai(int me, int now) {
         }
     }
     if (!g_dimensi) return;
-    // ===== DIMENSI RANTAI: 0-2.2s domain kebuka, 1.2-4s sedot, 4s NUKLIR, 4-8.5s jamur api + rantai =====
+    // ===== DIMENSI RANTAI: 0-3.5s domain + rantai melilit, 3.5-6s cutscene pegang 2 rantai, 6s DUAR, 6-9s jamur api + lilitan nuklir, 9-12s cutscene penutup =====
     static int udahLedak = 0;
-    static float pusat[3];
+    static float pusat[3], diri[3];
     static int mulaiDim = 0, teriak = 0, asap = 0;
     int t = now - g_dimensi;
-    if (mulaiDim != g_dimensi) { mulaiDim = g_dimensi; memcpy(pusat, p, sizeof(pusat)); teriak = asap = 0; }
-    if (t >= 8500) { g_dimensi = 0; tutupKamera(0); return; }
+    if (mulaiDim != g_dimensi) { mulaiDim = g_dimensi; teriak = asap = 0;
+        const uint64_t in[] = { A(me) };
+        uint64_t out[8] = {0};
+        if (g_call("GET_ENTITY_HEADING", in, 1, out)) memcpy(&g_hadap, &out[0], 4);
+        memcpy(diri, p, sizeof(diri));
+        float h = g_hadap * 0.0174533f;  // pusat domain 14m di depan Ghost Rider
+        pusat[0] = p[0] - sinf(h) * 14.0f; pusat[1] = p[1] + cosf(h) * 14.0f; pusat[2] = p[2];
+    }
+    if (t >= 12000) {
+        g_dimensi = 0; tutupKamera(0);
+        if (!(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff)) native("CLEAR_PED_TASKS", A(me));
+        return;
+    }
+    bool jalanKaki = !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff);
+    if (t < 12000) {  // Ghost Rider diem di tempat, ngadep pusat
+        for (int c : {21, 22, 30, 31}) native("DISABLE_CONTROL_ACTION", A(0), A(c), A(1));
+        if (jalanKaki) native("SET_ENTITY_HEADING", A(me), F(g_hadap + (t >= 9000 ? 180.0f : 0.0f)));  // penutup: balik badan
+    }
+    static int pose = 0;
+    if (t < 3500) pose = 0;
+    if (jalanKaki && t >= 3500 && pose == 0) { pose = 1; gerak(me, "mob100@silkteam", "force_ball", 2); }   // pegang rantai
+    if (jalanKaki && t >= 5300 && pose == 1) { pose = 2; gerak(me, "anim@mp_fm_event@intro", "beast_transform", 2); }         // tarik!
+    if (jalanKaki && t >= 9000 && pose == 2) { pose = 3; native("CLEAR_PED_TASKS", A(me)); }
     float putar = t * 0.0014f, tanah = pusat[2] - 0.9f;
-    int ped[16], n = sekitar(me, 20.0f, ped);
+    int ped[16], n = sekitar(me, 30.0f, ped);
     int mobil[16], nm = 0;
     {
         uint64_t daftar[34] = {16};
@@ -608,7 +631,40 @@ static void auraRantai(int me, int now) {
             if (x * x + y * y < 400.0f) mobil[nm++] = v;
         }
     }
-    if (t < 4000) {
+    if (t >= 3500 && t < 6000) {  // dua rantai dari tangan ke gulungan di pusat (digambar duluan biar kebagian)
+        float getar = t >= 5300 ? sinf(t * 0.08f) * 0.25f : 0.0f;
+        for (int sisi : { 57005, 18905 }) {
+            float tangan[3];
+            if (!tulang(me, sisi, tangan)) continue;
+            float ujung[3] = { pusat[0], pusat[1], pusat[2] + (sisi == 57005 ? 2.5f : 0.5f) + getar };
+            g_rantaiKecil = true;
+            garis(tangan, ujung);
+            g_rantaiKecil = false;
+            apiTaruh(tangan);
+            for (int i = 1; i <= 4; i++) {
+                float u = i / 5.0f;
+                float q[3] = { tangan[0] + (ujung[0] - tangan[0]) * u, tangan[1] + (ujung[1] - tangan[1]) * u, tangan[2] + (ujung[2] - tangan[2]) * u };
+                apiTaruh(q);
+            }
+        }
+    }
+    if (t >= 1000 && t < 6000) {  // rantai melilit gulungan korban, makin kenceng makin panas
+        float kencang = ease((t - 1000) / 4500.0f), rad = 6.0f - 3.5f * kencang;
+        for (int l = 0; l < 3; l++) lilit(pusat, rad, -0.8f + l * 1.6f, 1.6f, (l % 2 ? -putar : putar) * 3.0f);
+        for (int i = 0; i < 8; i++) {
+            float s1 = putar * 5.0f + i * 0.785f;
+            float q[3] = { pusat[0] + cosf(s1) * rad, pusat[1] + sinf(s1) * rad, pusat[2] - 0.8f + i * 0.6f };
+            apiTaruh(q);
+        }
+        static int sembur = 0;
+        if (now >= sembur) {
+            sembur = now + (t < 4500 ? 400 : 180);
+            float q[3] = { pusat[0], pusat[1], pusat[2] + 1.5f };
+            ptfx("exp_grd_molotov", q, 1.0f + 3.0f * kencang);
+        }
+        native("DRAW_LIGHT_WITH_RANGE", F(pusat[0]), F(pusat[1]), F(pusat[2] + 2.0f), A(255), A(120), A(20), F(35.0f), F(3.0f + 25.0f * kencang));
+    }
+    if (t < 6000) {
         float buka = ease(t / 1200.0f);
         // dua cincin raksasa 20m + pilar rantai
         for (int r = 0; r < 2; r++) {
@@ -641,9 +697,9 @@ static void auraRantai(int me, int now) {
     if (t > 800 && now >= teriak) {  // jeritan neraka dari para korban
         teriak = now + 350;
         for (int i = 0; i < n; i++) native("PLAY_PAIN", A(ped[i]), A(i % 2 ? 6 : 7), A(0), A(0));
-        camKick(t < 4000 ? 0.15f : 0.4f, "SMALL_EXPLOSION_SHAKE");
+        camKick(t < 6000 ? 0.15f : 0.4f, "SMALL_EXPLOSION_SHAKE");
     }
-    if (t >= 4000 && udahLedak != g_dimensi) {  // NUKLIR
+    if (t >= 6000 && udahLedak != g_dimensi) {  // NUKLIR
         udahLedak = g_dimensi;
         ledak(pusat, 5); ptfx("exp_grd_petrol_pump", pusat, 5.0f);
         for (int r = 1; r <= 2; r++)
@@ -657,8 +713,55 @@ static void auraRantai(int me, int now) {
         native("SET_TIME_SCALE", F(0.25f));
         g_lambat = now + 500;
     }
-    if (t >= 4000) {  // jamur api: batang naik, kepala melebar, rantai terbakar di dalemnya
-        float u = ease((t - 4000) / 2000.0f), tinggi = 4.0f + 24.0f * u, lebar = 4.0f + 9.0f * u;
+    static int darah = 0;
+    if (t >= 2000 && t < 6000 && now >= darah) {  // korban diremes rantai: berdarah + kebakar
+        darah = now + 500;
+        for (int i = 0; i < n; i++) {
+            native("APPLY_PED_BLOOD", A(ped[i]), A(3), F(0.0f), F(0.0f), F(0.0f), S("wound_sheet"));
+            native("START_ENTITY_FIRE", A(ped[i]));
+        }
+    }
+    if (t >= 2000 && t < 6000)  // tiap korban dililit rantai sendiri
+        for (int i = 0; i < n && i < 4; i++) {
+            float k[3];
+            if (posisi(ped[i], k)) lilit(k, 0.45f, -0.3f, 0.8f, putar * 6.0f);
+        }
+    if (t >= 5300 && t < 6000) {  // dibanting ke tanah pas rantai ditarik
+        for (int i = 0; i < n; i++) native("SET_ENTITY_VELOCITY", A(ped[i]), F(0.0f), F(0.0f), F(-35.0f));
+        for (int i = 0; i < nm; i++) native("SET_ENTITY_VELOCITY", A(mobil[i]), F(0.0f), F(0.0f), F(-30.0f));
+    }
+    static int gelombang = 0;
+    if (t < 6000) gelombang = 0;
+    if (gelombang < 3 && t >= 6600 + gelombang * 600) {  // ledakan susulan, makin lebar
+        float rad = 14.0f + gelombang * 7.0f;
+        for (int i = 0; i < 8; i++) {
+            float q[3] = { pusat[0] + cosf(i * 0.785f + gelombang * 0.4f) * rad, pusat[1] + sinf(i * 0.785f + gelombang * 0.4f) * rad, tanah + 0.5f };
+            ledak(q, 5); ptfx("exp_grd_petrol_pump", q, 2.5f); api(q);
+        }
+        camKick(1.2f, "LARGE_EXPLOSION_SHAKE");
+        gelombang++;
+    }
+    if (t >= 6000 && t < 9800) {  // rantai api nuklir melilit batang jamur, naik ke atas
+        float u = ease((t - 6000) / 2000.0f);
+        for (int l = 0; l < 4; l++) {
+            float rad = 3.5f + l * 1.3f, z = l * 6.0f * u;
+            lilit(pusat, rad, z, 5.0f * u, (l % 2 ? -putar : putar) * 4.0f);
+            for (int i = 0; i < 4; i++) {
+                float s1 = (l % 2 ? -putar : putar) * 4.0f + i * 1.571f;
+                float q[3] = { pusat[0] + cosf(s1) * rad, pusat[1] + sinf(s1) * rad, pusat[2] + z + 1.25f * i * u };
+                apiTaruh(q);
+            }
+        }
+        static int nyala = 0;
+        if (now >= nyala) {
+            nyala = now + 260;
+            float s1 = putar * 6.0f;
+            float q[3] = { pusat[0] + cosf(s1) * 5.0f, pusat[1] + sinf(s1) * 5.0f, pusat[2] + 10.0f * u };
+            ptfx("exp_grd_petrol_pump", q, 1.5f);
+        }
+    }
+    if (t >= 6000) {  // jamur api: batang naik, kepala melebar, rantai terbakar di dalemnya
+        float u = ease((t - 6000) / 2000.0f), tinggi = 4.0f + 24.0f * u, lebar = 4.0f + 9.0f * u;
         for (int i = 0; i < 6; i++) {  // rantai dulu dikit api, sisanya di tepi kepala
             float s1 = putar * 2.0f + i * 1.0472f;
             float bawah[3] = { pusat[0] + cosf(s1) * 2.0f, pusat[1] + sinf(s1) * 2.0f, tanah };
@@ -666,7 +769,7 @@ static void auraRantai(int me, int now) {
             apiTaruh(atas);
             garis(bawah, atas);
         }
-        if (now >= asap && t < 7500) {
+        if (now >= asap && t < 11000) {
             asap = now + 220;
             for (int i = 1; i <= 4; i++) { float q[3] = { pusat[0], pusat[1], tanah + tinggi * i / 4.0f }; ptfx("exp_grd_petrol_pump", q, 2.5f); }
             for (int i = 0; i < 6; i++) {
@@ -674,14 +777,20 @@ static void auraRantai(int me, int now) {
                 ptfx("exp_grd_molotov", q, 3.5f);
             }
         }
-        native("DRAW_LIGHT_WITH_RANGE", F(pusat[0]), F(pusat[1]), F(tanah + tinggi), A(255), A(140), A(40), F(90.0f), F(t < 4400 ? 60.0f : 15.0f));
+        native("DRAW_LIGHT_WITH_RANGE", F(pusat[0]), F(pusat[1]), F(tanah + tinggi), A(255), A(140), A(40), F(90.0f), F(t < 6400 ? 60.0f : 15.0f));
     }
-    // kamera: naik ke langit
-    if (t < 1800) kamera(pusat, 20.0f + t * 0.03f, 9.0f, 2.0f, 2.0f, 55.0f);
-    else {
-        float u = ease((t - 1800) / 1800.0f);
-        kamera(pusat, 74.0f + (t - 1800) * 0.008f, 9.0f + 46.0f * u, 2.0f + 40.0f * u, 2.0f + 10.0f * u, 65.0f);
+    // kamera
+    if (t < 2300) kamera(pusat, 150.0f + t * 0.02f, 16.0f - t * 0.001f, 5.0f, 1.5f, 55.0f);          // nyorot lilitan
+    else if (t < 3500) kamera(pusat, 60.0f + (t - 2300) * 0.06f, 9.0f, 0.5f, 2.0f, 50.0f);           // muter deket lilitan
+    else if (t < 4700) kamera(diri, 20.0f - (t - 3500) * 0.008f, 3.2f, 0.4f, 0.3f, 45.0f);           // cutscene: depan Ghost Rider
+    else if (t < 5300) kamera(diri, 65.0f, 2.6f, -0.3f, 0.3f, 40.0f);                                // samping: dua rantai ketegang
+    else if (t < 6000) kamera(diri, 10.0f, 2.2f - (t - 5300) * 0.0008f, 0.6f, 0.6f, 35.0f);          // close up pas narik
+    else if (t < 9000) {                                                                            // DUAR: mundur ke langit
+        float u = ease((t - 6000) / 1500.0f);
+        kamera(pusat, 180.0f + (t - 6000) * 0.008f, 24.0f + 31.0f * u, 10.0f + 32.0f * u, 3.0f + 9.0f * u, 65.0f);
     }
+    else if (t < 10500) kamera(diri, 180.0f, 2.4f + (t - 9000) * 0.0006f, -0.5f, 0.6f, 50.0f);       // penutup: dari bawah, jamur di belakang
+    else kamera(diri, 180.0f - (t - 10500) * 0.015f, 3.3f + (t - 10500) * 0.002f, 0.2f, 0.5f, 55.0f);
 }
 static void buangApi() {
     if (g_apiKepala) native("STOP_PARTICLE_FX_LOOPED", A(g_apiKepala), A(0));
@@ -703,6 +812,14 @@ static const short HOLA[] = { 0 };
 #  define ADA_HOLA 0
 #endif
 static const int HOLA_N = sizeof(HOLA) / sizeof(HOLA[0]);
+#if __has_include("dimensi_audio.h")
+#  include "dimensi_audio.h"
+#else
+static const short DIMENSI[] = { 0 };
+#endif
+static const int DIMENSI_N = sizeof(DIMENSI) / sizeof(DIMENSI[0]);
+static const short* g_pcm = HOLA;  // suara yang lagi diputer
+static int g_pcmN = 0;
 static void* g_suara = nullptr;
 static int g_suaraPos = 0, g_holaSampai = 0;
 
@@ -712,17 +829,18 @@ static void* aa(const char* nama) {
 }
 static int isiSuara(void*, void*, void* keluar, int32_t n) {
     short* o = (short*)keluar;
-    for (int i = 0; i < n; i++) o[i] = g_suaraPos < HOLA_N ? HOLA[g_suaraPos++] : 0;
-    return g_suaraPos < HOLA_N ? 0 : 1;  // 0 = lanjut, 1 = stop
+    for (int i = 0; i < n; i++) o[i] = g_suaraPos < g_pcmN ? g_pcm[g_suaraPos++] : 0;
+    return g_suaraPos < g_pcmN ? 0 : 1;  // 0 = lanjut, 1 = stop
 }
 static void tutupSuara() {
     auto tutup = (int (*)(void*))aa("AAudioStream_close");
     if (g_suara && tutup) tutup(g_suara);
     g_suara = nullptr;
 }
-static void bunyiHola(int now) {
-    g_holaSampai = now + HOLA_N * 1000 / 22050;
+static void putarSuara(const short* pcm, int n) {
     tutupSuara();
+    g_pcm = pcm;
+    g_pcmN = n;
     g_suaraPos = 0;
     auto buat = (int (*)(void**))aa("AAudio_createStreamBuilder");
     auto format = (void (*)(void*, int32_t))aa("AAudioStreamBuilder_setFormat");
@@ -740,6 +858,10 @@ static void bunyiHola(int now) {
     panggil(b, isiSuara, nullptr);
     if (buka(b, &g_suara) == 0) mulai(g_suara); else g_suara = nullptr;
     hapus(b);
+}
+static void bunyiHola(int now) {
+    g_holaSampai = now + HOLA_N * 1000 / 22050;
+    putarSuara(HOLA, HOLA_N);
 }
 static void teksHola(int now) {
     if (now >= g_holaSampai) return;
@@ -762,7 +884,6 @@ static void main_anim(int me, const char* dict, const char* klip) {
     native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(4.0f), F(-4.0f), A(-1), A(1), F(0.0f), A(0), A(0), A(0));
 }
 
-static float g_hadap = 0;
 static void tegak(int me) {
     native("FREEZE_ENTITY_POSITION", A(me), A(0));
     native("SET_ENTITY_ROTATION", A(me), F(0.0f), F(0.0f), F(g_hadap), A(2), A(1));
@@ -952,7 +1073,7 @@ static void beres(int me) {  // balikin semua yang diubah
 static void berubah(int me, int now) {
     g_on = !g_on;
     if (!g_on) {
-        beres(me); tutupTatap();
+        beres(me); tutupTatap(); tutupSuara();
         float q[3];
         if (posisi(me, q)) native("REMOVE_PARTICLE_FX_IN_RANGE", F(q[0]), F(q[1]), F(q[2]), F(150.0f));
     }
@@ -1060,7 +1181,7 @@ static void jurus(int me, int now) {
         if (!(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) || g_kenaEnt != native("GET_VEHICLE_PED_IS_IN", A(me), A(0)))
             pegang(g_kenaEnt, 2);
         break;
-    case 22: g_dimensi = now; g_jeda = now + 9000; break;
+    case 22: g_dimensi = now; g_jeda = now + 12500; g_holaSampai = 0; putarSuara(DIMENSI, DIMENSI_N); break;
     case 24: case 25: case 26: case 27: case 30: case 31: {  // jurus massal ke semua orang sekitar
         n = sekitar(me, 30.0f, ped);
         for (int i = 0; i < n; i++) {
