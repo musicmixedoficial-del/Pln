@@ -618,6 +618,7 @@ static void taliLemes(const float* tangan, float tanah, int now) {
 }
 static void kamera(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov);
 static void tutupKamera(int halus);
+static void hentikanSinematik(int halus);
 static void bola(float x, float y, float z, int jenis, bool bunyi) {
     native("ADD_EXPLOSION", F(x), F(y), F(z), A(jenis), F(0.0f), A(bunyi), A(0), F(0.0f), A(1));
 }
@@ -719,7 +720,7 @@ static void auraRantai(int me, int now) {
             native("CLEAR_PED_TASKS", A(me));
             native("SET_ENTITY_HEADING", A(me), F(g_hadap));  // balikin arah badan dulu, baru kameranya
         }
-        tutupKamera(0);
+        hentikanSinematik(0);
         return;
     }
     bool jalanKaki = !(native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff);
@@ -1111,7 +1112,25 @@ static void tutupKamera(int halus) {
     g_camPemain = false;
     g_camNyala = false;
     g_camWaktu = 0;
+    // Tandai urutan sinematik selesai supaya tick berikutnya tidak
+    // mengaktifkan lagi kamera scripted yang baru saja dimatikan.
+    g_sinemaMulai = 0;
+    g_sinemaSampai = 0;
     g_lepasSampai = native("GET_GAME_TIMER") + 1800;
+}
+// Penghenti sinematik terpusat. Efek/jurus tetap berjalan; yang dibatalkan
+// hanya urutan kamera dan fokusnya. Dipakai saat selesai, gagal, atau unload.
+static void hentikanSinematik(int halus) {
+    g_sinemaMulai = 0;
+    g_sinemaSampai = 0;
+    g_camPemain = false;
+    tutupKamera(halus);
+    int player = native("PLAYER_PED_ID");
+    if (player) {
+        native("SET_FOCUS_ENTITY", A(player));
+        native("ACTIVATE_GAMEPLAY_CAM");
+    }
+    native("CLEAR_FOCUS");
 }
 static void nyalakanKamera() {
     g_camWaktu = native("GET_GAME_TIMER");
@@ -1177,7 +1196,7 @@ static bool proses(int me, int now) {
     if (g_fase >= 4) { skin(now); me = native("PLAYER_PED_ID"); kebal(me, 1); }
     float p[3];
     if (!posisi(me, p)) {
-        if (t > 7200) { g_mulai = 0; tutupKamera(0); waktuNormal(); }
+        if (t > 7200) { g_mulai = 0; hentikanSinematik(0); waktuNormal(); }
         return t <= 7200;
     }
     g_nApi = 0;
@@ -1261,7 +1280,7 @@ static bool proses(int me, int now) {
         g_mulai = 0;
         tegak(me);
         native("CLEAR_PED_TASKS", A(me));
-        tutupKamera(900);
+        hentikanSinematik(900);
         waktuNormal();
         g_efek = now - 450;  // gelombang penutup
         g_bara = now + 2500;
@@ -1296,7 +1315,7 @@ static void berubah(int me, int now) {
         if (posisi(me, q)) native("REMOVE_PARTICLE_FX_IN_RANGE", F(q[0]), F(q[1]), F(q[2]), F(150.0f));
     }
     g_susul = 0;
-    if (g_sinemaSampai) { g_sinemaSampai = 0; tutupKamera(0); }
+    if (g_sinemaSampai) { g_sinemaSampai = 0; hentikanSinematik(0); }
     buangApi();
     kebal(me, g_on);
     g_aura = g_on;
@@ -1518,7 +1537,7 @@ static void tutupTatap() {
     if (!g_tatap) return;
     if (native("DOES_ENTITY_EXIST", A(g_tatap)) & 0xff) native("FREEZE_ENTITY_POSITION", A(g_tatap), A(0));
     g_tatap = 0;
-    tutupKamera(600);
+    hentikanSinematik(600);
 }
 // Tatapan Penebusan: cengkeram, angkat, tatap mata, gosong
 static void jalanTatap(int me, int now) {
@@ -1565,7 +1584,7 @@ static void efekUbah(int me, int now) {
     static int tahap = 0, semburan = 0;
     if (t < 100) { tahap = 0; semburan = 0; }
     if (t >= 4000 || !posisi(me, p)) {
-        g_ubah = 0; tutupKamera(0); waktuNormal();
+        g_ubah = 0; hentikanSinematik(0); waktuNormal();
         if (jalanKaki) native("CLEAR_PED_TASKS", A(me));
         return;
     }
@@ -1700,7 +1719,7 @@ static void efekAmuk(int me, int now) {
     if (t >= 9500) {
         g_kiamat = 0; hapusMeteor();
         if (jalanKaki) native("CLEAR_PED_TASKS", A(me));
-        tutupKamera(0); waktuNormal();
+        hentikanSinematik(0); waktuNormal();
         return;
     }
     for (int k : {21, 22, 30, 31}) native("DISABLE_CONTROL_ACTION", A(0), A(k), A(1));
@@ -2110,7 +2129,7 @@ static void mulaiSinema(int me, int now, int lama) {
 static void sinema(int me, int now) {
     if (!g_sinemaSampai) return;
     float p[3];
-    if (now >= g_sinemaSampai || !posisi(me, p)) { g_sinemaSampai = 0; tutupKamera(0); return; }
+    if (now >= g_sinemaSampai || !posisi(me, p)) { g_sinemaSampai = 0; hentikanSinematik(0); return; }
     int t = now - g_sinemaMulai;
     if (g_cast) kamera(p, 35.0f + t * 0.06f, 3.0f - t * 0.001f, 0.3f, 0.3f, 45.0f);  // ancang-ancang: muter mendekat
     else kamera(p, -30.0f, 4.5f, 0.9f, 0.2f, 60.0f);                                  // lepas: mundur, liat dampaknya
@@ -2194,7 +2213,7 @@ EXPORT void luvhub_plugin_tick() {
     }
     teksHola(now);
     if ((g_on || g_mulai) && (native("IS_ENTITY_DEAD", A(me), A(0)) & 0xff)) {
-        if (g_mulai) { g_mulai = 0; tegak(me); tutupKamera(0); }
+        if (g_mulai) { g_mulai = 0; tegak(me); hentikanSinematik(0); }
         waktuNormal();
         kebal(me, 0);
         if (g_on) berubah(me, now);
@@ -2203,7 +2222,7 @@ EXPORT void luvhub_plugin_tick() {
     // Pulihkan kamera hanya sekali saat transisi/cinematic benar-benar selesai.
     // Jangan panggil tutupKamera setiap frame: fungsi itu mengatur ulang timer lepas.
     if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi && !g_kiamat && !g_ubah &&
-        (g_camNyala || g_camPemain)) tutupKamera(0);
+        (g_camNyala || g_camPemain)) hentikanSinematik(0);
     if (!g_camNyala && g_cam && now >= g_lepasSampai) {  // baru dihancurin setelah bener-bener lepas
         native("SET_CAM_ACTIVE", A(g_cam), A(0));
         native("DESTROY_CAM", A(g_cam), A(0));
@@ -2272,7 +2291,7 @@ EXPORT void luvhub_plugin_unload() {
     hapusRantai();
     tutupSuara();
     tutupTatap();
-    tutupKamera(0);
+    hentikanSinematik(0);
     if (g_cam) {  // plugin dicopot: langsung lepas total
         native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0));
         native("DESTROY_CAM", A(g_cam), A(0));
@@ -2280,6 +2299,6 @@ EXPORT void luvhub_plugin_unload() {
     }
     hapusMeteor();
     if (g_lambat) waktuNormal();
-    if (g_mulai) { tegak(native("PLAYER_PED_ID")); kebal(native("PLAYER_PED_ID"), 0); tutupKamera(0); waktuNormal(); }
+    if (g_mulai) { tegak(native("PLAYER_PED_ID")); kebal(native("PLAYER_PED_ID"), 0); hentikanSinematik(0); waktuNormal(); }
     if (g_on) { kebal(native("PLAYER_PED_ID"), 0); beres(native("PLAYER_PED_ID")); }
 }
