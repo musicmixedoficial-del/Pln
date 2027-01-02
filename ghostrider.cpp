@@ -491,15 +491,26 @@ static void mulaiM1(int me, int now) {
     g_m1 = (g_m1 && now - g_m1Mulai < 900) ? g_m1 % 5 + 1 : 1;  // telat = combo ngulang
     g_m1Mulai = now; g_m1Kena = false; g_rantaiSampai = 0;
     hadapBidik(me);
-    // tiap pukulan combo beda gerakan: tampar, hook, lurus, tendang puter, banting
+    // semua klip dari melee@unarmed@streamed_core, sekali main (gak loop)
     static const char* KLIP[] = { "plyr_takedown_front_slap", "heavy_punch_b", "heavy_punch_a", "kick_close_a", "ground_attack_on_spot" };
+    static const float RATE[]  = { 14.0f, 13.0f, 15.0f, 12.0f, 10.0f };
+    static const float BLEND[] = { -4.0f, -4.0f, -3.0f, -4.0f, -6.0f };
+    static const int   DUR[]   = { 420, 430, 460, 520, 780 };
+    static const int   FLAG[]  = { 48, 48, 48, 48, 0 };  // 48 = badan atas doang
+    int idx = g_m1 - 1;
     const char* D = "melee@unarmed@streamed_core";
     if (native("HAS_ANIM_DICT_LOADED", S(D)) & 0xff)
-        native("TASK_PLAY_ANIM", A(me), S(D), S(KLIP[g_m1 - 1]), F(12.0f), F(-4.0f),
-               A(g_m1 == 5 ? 700 : 450), A(g_m1 >= 4 ? 0 : 48), F(0.0f), A(0), A(0), A(0));  // 48 = badan atas doang
+        native("TASK_PLAY_ANIM", A(me), S(D), S(KLIP[idx]), F(RATE[idx]), F(BLEND[idx]), A(DUR[idx]), A(FLAG[idx]), F(0.0f), A(0), A(0), A(0));
     else animLempar(me);
     float tangan[3];
-    if (tulang(me, 57005, tangan)) ptfx("exp_grd_molotov", tangan, g_m1 == 5 ? 0.6f : 0.3f);
+    if (tulang(me, 57005, tangan)) {
+        ptfx("exp_grd_molotov", tangan, g_m1 == 5 ? 0.8f : 0.3f);
+        ptfx("exp_grd_petrol_pump", tangan, g_m1 == 5 ? 0.5f : 0.15f);
+    }
+    if (tulang(me, 18905, tangan)) ptfx("exp_grd_molotov", tangan, 0.2f);
+    float dada[3];
+    if (posisi(me, dada)) native("DRAW_LIGHT_WITH_RANGE", F(dada[0]), F(dada[1]), F(dada[2] + 0.5f), A(255), A(140), A(20),
+                                 F(g_m1 == 5 ? 9.0f : 5.0f), F(g_m1 == 5 ? 18.0f : 10.0f));
     native("SHAKE_GAMEPLAY_CAM", S("SMALL_EXPLOSION_SHAKE"), F(g_m1 == 5 ? 0.35f : 0.1f));
 }
 static void jalanM1(int me, int now) {
@@ -508,36 +519,45 @@ static void jalanM1(int me, int now) {
     float h[3], p[3], m[3];
     if (!tulang(me, 57005, h) || !posisi(me, p)) return;
     arahKamera(m);
+    const float JARAK_M1 = 7.0f;  // jangkauan M1 doang, uluran rantai tetep
     float yaw = atan2f(m[1], m[0]), k = ease(t / 220.0f);
     if (k > 1.0f) k = 1.0f;
-    float s0 = yaw, jauh = 6.0f, naik = 0.1f;
-    if (g_m1 == 1) s0 = yaw - 1.8f + 3.6f * k;          // sabet kanan ke kiri
-    else if (g_m1 == 2) s0 = yaw + 1.8f - 3.6f * k;     // balik
-    else if (g_m1 == 3) jauh = 1.0f + 7.0f * sinf(k * 3.14159f * 0.75f);  // tusuk lurus
-    else if (g_m1 == 4) { s0 = yaw + k * 6.28318f; jauh = 5.0f; }         // puter 360
-    else {                                              // banting dari atas
+    float s0 = yaw, jauh = JARAK_M1, naik = 0.1f;
+    if (g_m1 == 1 || g_m1 == 2) {  // sabet bolak-balik, busur melebar di tengah
+        s0 = yaw + (g_m1 == 1 ? -1.8f + 3.6f * k : 1.8f - 3.6f * k);
+        jauh = JARAK_M1 * (0.7f + 0.3f * sinf(k * 3.14159f));
+    } else if (g_m1 == 3) {  // tusuk lurus
+        jauh = 1.0f + (JARAK_M1 - 1.0f) * sinf(k * 3.14159f * 0.75f);
+        naik = 0.05f + 0.15f * k;
+    } else if (g_m1 == 4) { s0 = yaw + k * 6.28318f; jauh = JARAK_M1 * 0.85f; }  // puter 360
+    else {  // banting dari atas
         float a1 = 1.9f - 2.2f * k;
-        jauh = cosf(a1) * 6.0f; naik = sinf(a1) * 4.0f;
+        jauh = cosf(a1) * JARAK_M1; naik = sinf(a1) * 4.0f;
     }
-    jauh *= JARAK_RANTAI / (g_m1 == 3 ? 8.0f : 6.0f);  // panjangin cambuk
     float u[3] = { p[0] + cosf(s0) * jauh, p[1] + sinf(s0) * jauh, p[2] + naik };
     rantaiHidup(h, u, now, 0.08f, g_m1 == 3 || g_m1 == 5 ? 0.0f : (g_m1 == 2 ? -2.0f : 2.0f) * (1.0f - k * 0.5f), p[2] - 0.93f);
     lilit(u, 0.18f, -0.04f, 0.08f, now * 0.02f);  // kepala cambuk
     native("DRAW_LIGHT_WITH_RANGE", F(u[0]), F(u[1]), F(u[2]), A(255), A(140), A(20), F(4.0f), F(9.0f));
+    if (g_m1 != 5 && t > 80 && t < 130) ptfx("exp_grd_molotov", u, 0.2f);
     if (g_m1Kena || t < 100) return;
     g_m1Kena = true;
-    int ped[16], n = sekitar(me, JARAK_RANTAI, ped);
+    int ped[16], n = sekitar(me, JARAK_M1, ped);
     for (int i = 0; i < n; i++) {
         float b[3];
         if (!posisi(ped[i], b)) continue;
         float x = b[0] - p[0], y = b[1] - p[1];
         if (g_m1 != 4 && x * cosf(yaw) + y * sinf(yaw) < 0.0f) continue;  // yang di belakang aman
-        hajar(ped[i], g_m1 == 5 ? 90 : 20);
-        if (g_m1 == 5) { native("START_ENTITY_FIRE", A(ped[i])); dorong(ped[i], p, b, 20.0f); }
+        hajar(ped[i], g_m1 == 5 ? 90 : (g_m1 == 3 ? 30 : 20));
+        if (g_m1 >= 4) { native("START_ENTITY_FIRE", A(ped[i])); dorong(ped[i], p, b, g_m1 == 5 ? 20.0f : 15.0f); }
     }
     if (g_m1 == 5) {
         float b[3] = { p[0] + cosf(yaw) * 4.0f, p[1] + sinf(yaw) * 4.0f, p[2] - 0.8f };
         ledak(b, 3);
+        ptfx("exp_grd_petrol_pump", b, 0.6f);  // sekali aja, pas kena
+        for (int i = 0; i < 4; i++) {
+            float q[3] = { b[0] + cosf(i * 1.571f) * 1.2f, b[1] + sinf(i * 1.571f) * 1.2f, p[2] - 0.9f };
+            api(q);
+        }
     }
 }
 
@@ -2072,7 +2092,7 @@ static void muat() {  // minta semua animasi & prop dari awal
 }
 static void gerak(int me, const char* dict, const char* klip, int flag) {
     if (native("HAS_ANIM_DICT_LOADED", S(dict)) & 0xff)
-        native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(8.0f), F(-4.0f), A(-1), A(flag), F(0.0f), A(0), A(0), A(0));
+        native("TASK_PLAY_ANIM", A(me), S(dict), S(klip), F(12.0f), F(-3.0f), A(-1), A(flag), F(0.0f), A(0), A(0), A(0));
 }
 
 // ===== Sinematik jurus: kamera ancang-ancang -> hitstop -> kamera lepas =====
@@ -2094,6 +2114,19 @@ static void sinema(int me, int now) {
     int t = now - g_sinemaMulai;
     if (g_cast) kamera(p, 35.0f + t * 0.06f, 3.0f - t * 0.001f, 0.3f, 0.3f, 45.0f);  // ancang-ancang: muter mendekat
     else kamera(p, -30.0f, 4.5f, 0.9f, 0.2f, 60.0f);                                  // lepas: mundur, liat dampaknya
+}
+
+// gerakan lanjutan pas jurus lepas: badan atas doang, sekali main (gak loop)
+static void animLepas(int me, int j) {
+    const char* D = "melee@unarmed@streamed_core";
+    const char* klip = nullptr;
+    if ((j >= 5 && j <= 7) || j == 9 || j == 17 || j == 20 || j == 21) klip = "heavy_punch_b";  // sentak / tarik
+    else if (j == 8 || j == 10 || j == 13 || j == 24 || j == 28 || j == 29) klip = "heavy_punch_a";  // hantam
+    if (!klip || (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) || !(native("HAS_ANIM_DICT_LOADED", S(D)) & 0xff)) return;
+    native("TASK_PLAY_ANIM", A(me), S(D), S(klip), F(12.0f), F(-3.0f), A(700), A(48), F(0.0f), A(0), A(0), A(0));
+    float tangan[3];
+    if (tulang(me, 57005, tangan)) ptfx("exp_grd_molotov", tangan, 0.35f);
+    if (tulang(me, 18905, tangan)) ptfx("exp_grd_molotov", tangan, 0.25f);
 }
 
 // serang -> animasi siap -> (jeda) -> efek jurus keluar
@@ -2123,6 +2156,7 @@ static void jalanCast(int me, int now) {
     g_pilih = g_castJurus;
     jurus(me, now);
     g_pilih = dipilih;
+    animLepas(me, g_castJurus);
     if (jurusGede(g_castJurus)) {  // hitstop pas jurus keluar
         native("SET_TIME_SCALE", F(0.1f));
         g_lambat = now + 60;
