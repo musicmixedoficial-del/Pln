@@ -1737,6 +1737,13 @@ static int g_camWaktu = 0;  // terakhir kali kamera sinematik dipake
 static bool g_camPemain = false;  // lagi muterin kamera pemain (cuma pas berubah)
 // Semua cutscene pake KAMERA PEMAIN (gak ada scripted cam, jadi gak bisa nyangkut)
 static float g_yaw = 0, g_dongak = 0;
+static bool g_skip = false;                                   // cinematic lagi di-stop pemain
+static int g_camMinta = 0, g_barHabis = 0, g_modeSinema = 1;  // frame terakhir kamera diminta
+static void barFilm(float tebal) {
+    if (tebal <= 0.001f) return;
+    native("DRAW_RECT", F(0.5f), F(tebal * 0.5f), F(1.0f), F(tebal), A(0), A(0), A(0), A(255), A(0));
+    native("DRAW_RECT", F(0.5f), F(1.0f - tebal * 0.5f), F(1.0f), F(tebal), A(0), A(0), A(0), A(255), A(0));
+}
 static int g_modeAwal = 1, g_camMulai = 0;
 static void tutupKamera(int halus) {
     (void)halus;
@@ -1745,12 +1752,34 @@ static void tutupKamera(int halus) {
     native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(0.0f));
     native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(0.0f), F(1.0f));
     g_camNyala = false;
+    g_barHabis = native("GET_GAME_TIMER") + 350;  // garis hitam mundur pelan
+}
+// STOP cinematic: kamera balik ke pemain, waktu normal. Efek jurusnya tetep jalan
+static void stopSinema() {
+    g_skip = true;
+    tutupKamera(0);
+    native("SET_TIME_SCALE", F(1.0f));
+}
+// stik gerak didorong = lagi jalan
+static bool lagiJalan() {
+    float x, y;
+    int bx = native("GET_DISABLED_CONTROL_NORMAL", A(0), A(30)), by = native("GET_DISABLED_CONTROL_NORMAL", A(0), A(31));
+    memcpy(&x, &bx, 4); memcpy(&y, &by, 4);
+    return x * x + y * y > 0.25f;
+}
+// dipanggil tiap frame: pengaman kalo kamera nyangkut + animasi garis hitam
+static void jagaKamera(int now) {
+    if (g_camNyala && now - g_camMinta > 300) tutupKamera(0);
+    if (g_skip && now - g_camMinta > 500) g_skip = false;
+    if (!g_camNyala && now < g_barHabis) barFilm(0.09f * (g_barHabis - now) / 350.0f);
 }
 // arahin kamera pemain sejajar garis dari -> ke, gerakannya dihalusin
 static void kameraLihat(const float* dari, const float* ke, float fov) {
     (void)fov;  // FOV kamera pemain gak diubah
     if (!KAMERA_SINEMATIK) return;
     int now = native("GET_GAME_TIMER");
+    g_camMinta = now;
+    if (g_skip) return;
     const uint64_t in[] = { A(native("PLAYER_PED_ID")) };
     uint64_t out[8] = {0};
     float hadap = g_hadap;
@@ -1776,13 +1805,18 @@ static void kameraLihat(const float* dari, const float* ke, float fov) {
     g_yaw += selisih * halus;
     g_dongak += (dongak - g_dongak) * halus;
     float jarak = sqrtf(datar * datar + d[2] * d[2]);
-    native("SET_FOLLOW_PED_CAM_VIEW_MODE", A(jarak < 3.0f ? 0 : (jarak < 8.0f ? 1 : 2)));
+    if (now == g_camMulai) g_modeSinema = jarak < 3.0f ? 0 : (jarak < 8.0f ? 1 : 2);
+    else if (jarak < 2.5f) g_modeSinema = 0;
+    else if (jarak > 9.0f) g_modeSinema = 2;
+    else if (jarak > 3.5f && jarak < 7.0f) g_modeSinema = 1;
+    native("SET_FOLLOW_PED_CAM_VIEW_MODE", A(g_modeSinema));
     float rel = fmodf(g_yaw - hadap + 1080.0f + 180.0f, 360.0f) - 180.0f;
     native("SET_GAMEPLAY_CAM_RELATIVE_HEADING", F(rel));
     native("SET_GAMEPLAY_CAM_RELATIVE_PITCH", F(g_dongak), F(1.0f));
-    float bar = 0.09f * ease((now - g_camMulai) / 400.0f);  // garis hitam ala film
-    native("DRAW_RECT", F(0.5f), F(bar * 0.5f), F(1.0f), F(bar), A(0), A(0), A(0), A(255), A(0));
-    native("DRAW_RECT", F(0.5f), F(1.0f - bar * 0.5f), F(1.0f), F(bar), A(0), A(0), A(0), A(255), A(0));
+    barFilm(0.11f * ease((now - g_camMulai) / 400.0f));  // garis hitam ala film
+    native("HIDE_HUD_AND_RADAR_THIS_FRAME");
+    native("SET_TEXT_CENTRE", A(1));
+    tulis("JALAN = skip", 0.88f, 0.93f, 0.3f);
 }
 // kamera muterin titik p: sudut 0 = dari depan
 static void kamera(const float* p, float sudut, float jarak, float tinggi, float lihat, float fov) {
@@ -2654,7 +2688,8 @@ EXPORT bool luvhub_plugin_init() {
     memset(g_obj, 0, sizeof(g_obj));
     memset(g_fx, 0, sizeof(g_fx));
     g_nApi = g_combo = g_lambat = g_efek = g_benturMulai = g_cam = g_tatap = g_tatapMulai = g_susul = g_susulMulai = 0;
-    g_camNyala = false;
+    g_camNyala = g_skip = false;
+    g_camMinta = g_barHabis = 0;
     g_pakai = 0;
     g_modeRantai = false;
     g_sinemaMulai = g_sinemaSampai = 0;
@@ -2741,13 +2776,14 @@ static void gerak(int me, const char* dict, const char* klip, int flag) {
 
 // ===== Sinematik jurus: kamera ancang-ancang -> hitstop -> kamera lepas =====
 // jurus gede doang yang pake kamera, toggle & mode rantai enggak biar tetep enak dimainin
-static bool jurusGede(int j) { return j == 18 || j == 24 || j == 28 || j == 32 || j == 8 || j == 10 || j == 12 || j == 13 || j == 15 || j == 16 || j == 23; }
+static bool jurusGede(int j) { return j == 17 || j == 20 || j == 18 || j == 24 || j == 28 || j == 32 || j == 8 || j == 10 || j == 12 || j == 13 || j == 15 || j == 16 || j == 23; }
 static void mulaiSinema(int me, int now, int lama) {
     const uint64_t in[] = { A(me) };
     uint64_t out[8] = {0};
     if (g_call("GET_ENTITY_HEADING", in, 1, out)) memcpy(&g_hadap, &out[0], 4);
     g_sinemaMulai = now;
-    g_sinemaSampai = now + lama + 700;
+    g_sinemaSampai = now + lama + 1100;
+    g_skip = false;
     native("SET_TIME_SCALE", F(0.5f));
     g_lambat = now + 200;
 }
@@ -2756,8 +2792,9 @@ static void sinema(int me, int now) {
     float p[3];
     if (now >= g_sinemaSampai || !posisi(me, p)) { g_sinemaSampai = 0; tutupKamera(0); return; }
     int t = now - g_sinemaMulai;
-    if (g_cast) kamera(p, 35.0f + t * 0.06f, 3.0f - t * 0.001f, 0.3f, 0.3f, 45.0f);  // ancang-ancang: muter mendekat
-    else kamera(p, -30.0f, 4.5f, 0.9f, 0.2f, 60.0f);                                  // lepas: mundur, liat dampaknya
+    if (g_cast) kamera(p, 40.0f + t * 0.07f, 3.2f - ease(t / 900.0f) * 1.6f, -0.5f, 0.5f, 40.0f);  // dari bawah, muter mendekat
+    else if (g_sinemaSampai - now > 450) kamera(p, 95.0f, 2.4f, 0.2f, 0.4f, 45.0f);                  // samping pas hantaman
+    else kamera(p, -25.0f - t * 0.01f, 5.5f, 1.4f, 0.2f, 60.0f);                                      // mundur, liat dampaknya
 }
 
 // gerakan lanjutan pas jurus lepas: badan atas doang, sekali main (gak loop)
@@ -2912,6 +2949,10 @@ EXPORT void luvhub_plugin_tick() {
     }
     static bool bersih = false;  // sekali: lepas kamera nyangkut sisa versi lama
     if (!bersih) { bersih = true; native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0)); native("DESTROY_ALL_CAMS", A(0)); }
+    jagaKamera(now);
+    bool stopBaru = g_camNyala && now - g_camMulai > 600 &&
+                    ((native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(24)) & 0xff) || (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(22)) & 0xff));
+    if (stopBaru || (g_camNyala && now - g_camMulai > 600 && lagiJalan())) { stopSinema(); g_sinemaSampai = 0; }  // jalan = cinematic stop
     if (proses(me, now)) return;
     skin(now);
     if (!g_on) { if (g_lambat) waktuNormal(); g_cast = g_propHapus = 0; hapusProp(); hapusRantai(); return; }
@@ -2938,6 +2979,7 @@ EXPORT void luvhub_plugin_tick() {
         serang = serang || (native("IS_DISABLED_CONTROL_JUST_PRESSED", A(0), A(69)) & 0xff);
         tahan = tahan || (native("IS_DISABLED_CONTROL_PRESSED", A(0), A(69)) & 0xff);
     }
+    if (stopBaru) serang = tahan = false;  // pencetan buat skip jangan sekalian nyerang
     if (tombolUlur(me, now, serang, tahan)) {}  // mode rantai
     else if (serang && g_pegang == 2) { lempar(); g_jeda = now + 500; }  // serang lagi = lepas, korban terbang
     else if (serang && now >= g_jeda && !g_cast && !g_tatap) pakai(me, now);
