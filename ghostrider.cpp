@@ -237,7 +237,9 @@ static void hapusRantai() {
 }
 static void sisaRantai() { for (int i = g_pakai; i < MAKS; i++) if (g_obj[i]) native("SET_ENTITY_VISIBLE", A(g_obj[i]), A(0), A(0)); }  // umpetin yang gak kepake
 
-static bool taruh(int jenis, const float* p, float ry, float rz) {
+static float g_maju[3] = {0};  // kompensasi telat 1 frame pas di kendaraan
+static bool taruh(int jenis, const float* asal, float ry, float rz) {
+    float p[3] = { asal[0] + g_maju[0], asal[1] + g_maju[1], asal[2] + g_maju[2] };
     if (g_pakai >= MAKS) return true;
     int h = native("GET_HASH_KEY", S(MATA[jenis].nama));
     native("REQUEST_MODEL", A(h));
@@ -609,7 +611,10 @@ static void mulaiM1(int me, int now) {
 #define PAKE_ANIM_RIDER 1
         native("REQUEST_ANIM_DICT", S("rider_handal"));
         if (PAKE_ANIM_RIDER && (native("HAS_ANIM_DICT_LOADED", S("rider_handal")) & 0xff))
+        {  // stop dulu, biar tiap M1 mulai lagi dari awal
+            native("STOP_ANIM_TASK", A(me), S("rider_handal"), S("v_boneflailleft"), F(-8.0f));
             native("TASK_PLAY_ANIM", A(me), S("rider_handal"), S("v_boneflailleft"), F(8.0f), F(-4.0f), A(900), A(48), F(0.0f), A(0), A(0), A(0));
+        }
         return;
     }
     g_m1Motor = false;
@@ -663,6 +668,10 @@ static void taliLemes(const float* tangan, float tanah, int now) {
         memcpy(g_taliLama[i], g_tali[i], sizeof(g_tali[i]));
     }
     float dt = beda > 100 ? 0.1f : beda / 1000.0f;
+    // geser seluruh rantai sejauh tangan pindah, biar gak ketinggalan pas ngebut
+    float pindah[3] = { tangan[0] - g_tali[0][0], tangan[1] - g_tali[0][1], tangan[2] - g_tali[0][2] };
+    for (int i = 1; i < NTALI; i++)
+        for (int k = 0; k < 3; k++) { g_tali[i][k] += pindah[k]; g_taliLama[i][k] += pindah[k]; }
     for (int i = 1; i < NTALI; i++)
         for (int k = 0; k < 3; k++) {
             float laju = (g_tali[i][k] - g_taliLama[i][k]) * 0.88f;
@@ -2132,6 +2141,8 @@ static bool naikMotor(int me) {  // lagi nunggangin Motor Neraka
 // bodi motor custom (ghost_rider.ydr) ditempel di atas daemon yang dibikin tembus pandang
 #define MOTOR_PUTAR 0.0f    // ganti 180 kalo motornya kebalik
 #define MOTOR_TURUN -0.50f  // naik/turunin kalo melayang atau amblas
+#define MOTOR_MIRING 10.0f  // kanan-kiri: miring ke kiri pakai plus, ke kanan pakai minus
+#define MOTOR_DONGAK 0.0f   // depan-belakang
 static int g_bodi = 0, g_bodiInduk = 0;
 static void buangBodi() {
     if (g_bodi && (native("DOES_ENTITY_EXIST", A(g_bodi)) & 0xff)) {
@@ -2155,7 +2166,7 @@ static void pasangBodi() {
     if (!g_bodi) return;
     native("SET_ENTITY_COLLISION", A(g_bodi), A(0), A(0));
     native("ATTACH_ENTITY_TO_ENTITY", A(g_bodi), A(g_motor), A(0), F(0.0f), F(0.0f), F(MOTOR_TURUN),
-           F(0.0f), F(0.0f), F(MOTOR_PUTAR), A(0), A(0), A(0), A(0), A(2), A(1));
+           F(MOTOR_DONGAK), F(MOTOR_MIRING), F(MOTOR_PUTAR), A(0), A(0), A(0), A(0), A(2), A(1));
     g_bodiInduk = g_motor;
     native("SET_ENTITY_ALPHA", A(g_motor), A(0), A(0));  // daemon disembunyiin, rider tetep keliatan
 }
@@ -2996,6 +3007,15 @@ EXPORT void luvhub_plugin_tick() {
     if (g_lambat && now >= g_lambat) waktuNormal();
     g_pakai = g_nApi = 0;
     g_sisaApi = 0;
+    g_maju[0] = g_maju[1] = g_maju[2] = 0.0f;
+    if (native("IS_PED_IN_ANY_VEHICLE", A(me), A(0)) & 0xff) {
+        const uint64_t in[] = { A(native("GET_VEHICLE_PED_IS_IN", A(me), A(0))) };
+        float laju[3], dt = 0.0f;
+        uint64_t out[8] = {0};
+        if (g_call("GET_FRAME_TIME", in, 0, out)) memcpy(&dt, &out[0], 4);
+        if (vektor("GET_ENTITY_VELOCITY", in, 1, laju))
+            for (int i = 0; i < 3; i++) g_maju[i] = laju[i] * dt;
+    }
     motorNeraka(me);  // duluan biar apinya kebagian
     efekJurus(me, now);
     gambarRantai(me, now);
