@@ -2200,16 +2200,17 @@ EXPORT void luvhub_plugin_tick() {
         if (g_on) berubah(me, now);
         return;
     }
-    if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi && !g_kiamat && !g_ubah) tutupKamera(0);
-    // Jangan memotong cinematic aktif dengan timeout pendek.
-    // Saat semua cinematic selesai, blok di atas memaksa gameplay camera aktif.
+    // Pulihkan kamera hanya sekali saat transisi/cinematic benar-benar selesai.
+    // Jangan panggil tutupKamera setiap frame: fungsi itu mengatur ulang timer lepas.
+    if (!g_mulai && !g_tatap && !g_sinemaSampai && !g_dimensi && !g_kiamat && !g_ubah &&
+        (g_camNyala || g_camPemain)) tutupKamera(0);
     if (!g_camNyala && g_cam && now >= g_lepasSampai) {  // baru dihancurin setelah bener-bener lepas
         native("SET_CAM_ACTIVE", A(g_cam), A(0));
         native("DESTROY_CAM", A(g_cam), A(0));
         g_cam = 0;
     }
-    static bool bersih = false;  // sekali: lepas kamera nyangkut sisa versi lama
-    if (!bersih) { bersih = true; native("RENDER_SCRIPT_CAMS", A(0), A(0), A(0), A(1), A(0), A(0)); native("DESTROY_ALL_CAMS", A(0)); }
+    // Tidak memakai DESTROY_ALL_CAMS: native itu dapat menghancurkan kamera
+    // milik script/mod lain. Kamera milik plugin ini dibersihkan lewat g_cam.
     if (proses(me, now)) return;
     skin(now);
     if (!g_on) { if (g_lambat) waktuNormal(); g_cast = g_propHapus = 0; hapusProp(); hapusRantai(); return; }
